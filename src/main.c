@@ -21,6 +21,7 @@
 #include "core/storage.h"
 #include "physics/physics.h"
 #include "core/debug_ui.h"
+#include "ui/ui.h"
 
 int main(int argc, char **argv) {
     srand(42);
@@ -118,6 +119,17 @@ int main(int argc, char **argv) {
         SkiSceneShutdown(&scenes);
 
         SkiInput input = SkiInputInit(true);
+        SkiUI ui = SkiUIInit(720.0f, true);
+        SkiUIBeginFrame(&ui, &input, 1.0f / 60.0f);
+        Rectangle centerBtn = SkiUIAnchorRect(&ui, SKI_ANCHOR_CENTER, 0.0f, 0.0f, 240.0f, 60.0f);
+        SkiUIButton(&ui, &assets, SKI_INVALID_ASSET, centerBtn, "Start Run", true);
+        SkiUIButton(&ui, &assets, SKI_INVALID_ASSET, centerBtn, "Options", true);
+        SkiUIEndFrame(&ui);
+
+        bool centerOk = (fabsf(centerBtn.x - 520.0f) < 0.01f && fabsf(centerBtn.y - 330.0f) < 0.01f);
+        printf("[Ski] Step 18 headless UI check: vres=%.0fx%.0f, anchor_center=%s, focusables=%d, focus=%d\n",
+               SkiUIGetVirtualWidth(&ui), SkiUIGetVirtualHeight(&ui),
+               centerOk ? "OK" : "FAIL", ui.prev_focusable_count, SkiUIGetFocus(&ui));
         bool bindOk = SkiInputBindByName(&input, "level_up_reroll", "pad_y")
                    && SkiInputBindByName(&input, "level_up_reroll", "key_r");
         SkiInputUpdate(&input, 1.0f / 60.0f);
@@ -231,6 +243,8 @@ int main(int argc, char **argv) {
 
     SkiDebugUI debugUI = SkiDebugInit(false);
 
+    SkiUI ui = SkiUIInit(720.0f, false);
+
     // Built-in fallback scene (Lua game runner attaches in Milestone 6)
     SkiNoGameScene noGame = SkiNoGameInit(&shaders, defaultShader, &env, &particles, false);
 
@@ -325,6 +339,9 @@ int main(int argc, char **argv) {
             SkiShadersUnbindExtraTextures();
             SkiParticlesDrawSpeedLines2D(&particles, &env, GetScreenWidth(), GetScreenHeight());
             SkiNoGameDrawHUD(&noGame, &paths, &env, &particles);
+            SkiUIBeginFrame(&ui, &input, dt);
+            SkiSceneDrawUI(&scenes);
+            SkiUIEndFrame(&ui);
             SkiDebugDraw2D(&debugUI, &dbgCtx);
 
             if (captureScreenshot) {
