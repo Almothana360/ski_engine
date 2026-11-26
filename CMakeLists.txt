@@ -169,6 +169,7 @@ set(SKI_SOURCES
         src/render/particles.c
         src/render/assets.c
         src/render/terrain.c
+        src/render/camera_ctrl.c
         src/world/entity.c
         src/world/scene.c
         src/scenes/no_game.c

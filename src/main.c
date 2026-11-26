@@ -11,6 +11,7 @@
 #include "scenes/no_game.h"
 #include "world/entity.h"
 #include "world/scene.h"
+#include "render/camera_ctrl.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include "core/input.h"
@@ -162,6 +163,7 @@ int main(int argc, char **argv) {
         SkiEntitiesDestroy(&entities, e1);
         bool invalidAfterQueue = !SkiEntitiesIsValid(&entities, e1);
         SkiEntitiesFlushDestroy(&entities);
+
         SkiEntityId e3 = SkiEntitiesSpawn(&entities, d1); // Reuses slot 0 with generation 2
 
         SkiEntitiesClearScene(&entities); // Clears e3, keeps persistent e2
@@ -170,7 +172,7 @@ int main(int argc, char **argv) {
                (SkiHandleIndex(e1.raw) == SkiHandleIndex(e3.raw) && SkiHandleGen(e3.raw) == 2) ? "OK" : "FAIL",
                (SkiEntitiesIsValid(&entities, e2) && !SkiEntitiesIsValid(&entities, e3)) ? "OK" : "FAIL",
                entities.active_count);
-        SkiEntitiesShutdown(&entities);
+
 
         SkiSceneManager scenes = SkiSceneInit((SkiSceneCleanupTargets){
         .entities  = &entities,
@@ -206,6 +208,24 @@ int main(int argc, char **argv) {
         printf("[Ski] Step 11 headless input check: actions=%d, custom_bind=%s, device=%s\n",
                input.action_count, bindOk ? "OK" : "FAIL", SkiInputGetActiveDeviceName(&input));
 
+        SkiCameraCtrl camCtrl = SkiCameraInit(true);
+        SkiEntityId followTarget = SkiEntitiesSpawn(&entities, (SkiEntitySpawnDesc){
+            .model_id = SKI_INVALID_ASSET,
+            .position = { 10.0f, 0.0f, -6.0f }
+        });
+        SkiCameraFollowEntity(&camCtrl, followTarget, true);
+        SkiCameraAddShake(&camCtrl, 0.75f);
+        SkiCameraUpdate(&camCtrl, 1.0f / 60.0f, &entities, &input, &terrain);
+        Camera3D baseC   = SkiCameraGetBase(&camCtrl);
+        Camera3D shakenC = SkiCameraGetRender(&camCtrl, NULL);
+        bool followOk = (fabsf(baseC.target.x - 10.0f) < 0.01f && fabsf(baseC.target.z + 6.0f) < 0.01f);
+        bool shakeOk  = (Vector3Distance(baseC.position, shakenC.position) > 0.001f);
+        printf("[Ski] Step 12 headless camera check: mode=%s, follow=%s, shake=%s (pos=%.1f,%.1f,%.1f)\n",
+               SkiCameraGetModeName(camCtrl.mode),
+               followOk ? "OK" : "FAIL",
+               shakeOk ? "OK" : "FAIL",
+               baseC.position.x, baseC.position.y, baseC.position.z);
+        SkiEntitiesShutdown(&entities);
         return 0;
     }
 
@@ -215,6 +235,8 @@ int main(int argc, char **argv) {
 
     // Input Initilizing
     SkiInput input = SkiInputInit(false);
+
+    SkiCameraCtrl camera = SkiCameraInit(false);
 
     // Grab raylib's built-in default shader safely for restore-before-unload cleanup
     Material tmpMat = LoadMaterialDefault();
