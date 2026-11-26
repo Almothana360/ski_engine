@@ -16,7 +16,9 @@
 #include <stdlib.h>
 #include "core/input.h"
 #include <math.h>
+#include <string.h>
 #include <audio/audio.h>
+#include "core/storage.h"
 
 static void DrawStickGauge(Vector2 center, float radius, float deadzone, Vector2 value, const char *label) {
     DrawCircleV(center, radius, Fade(BLACK, 0.35f));
@@ -235,6 +237,32 @@ int main(int argc, char **argv) {
                audio.device_ready ? "YES" : "NO(expected)", audio.master_volume, audio.sfx_volume);
         SkiAudioShutdown(&audio);
 
+        SkiStorage storage = SkiStorageInit(&paths);
+        bool blockedTraversal = !SkiStorageSaveText(&storage, "../escape.txt", "nope");
+
+        cJSON *saveDoc = cJSON_CreateObject();
+        cJSON_AddNumberToObject(saveDoc, "best_level", 14);
+        cJSON_AddNumberToObject(saveDoc, "sfx_volume", 0.85);
+        cJSON_AddStringToObject(saveDoc, "last_weapon", "orbital_blades");
+
+        bool savedOk = SkiStorageSaveJSON(&storage, "_selftest/profile.json", saveDoc, true);
+        cJSON_Delete(saveDoc);
+
+        cJSON *loadedDoc = SkiStorageLoadJSON(&storage, "_selftest/profile.json");
+        bool loadedOk = false;
+        if (loadedDoc) {
+            const cJSON *lvl = cJSON_GetObjectItemCaseSensitive(loadedDoc, "best_level");
+            const cJSON *wpn = cJSON_GetObjectItemCaseSensitive(loadedDoc, "last_weapon");
+            loadedOk = cJSON_IsNumber(lvl) && (lvl->valueint == 14) &&
+                       cJSON_IsString(wpn) && (strcmp(wpn->valuestring, "orbital_blades") == 0);
+            cJSON_Delete(loadedDoc);
+        }
+        bool deletedOk = SkiStorageDelete(&storage, "_selftest/profile.json");
+        printf("[Ski] Step 14 headless storage check: sandbox=%s, json_roundtrip=%s, delete=%s\n",
+               blockedTraversal ? "OK" : "FAIL",
+               (savedOk && loadedOk) ? "OK" : "FAIL",
+               deletedOk ? "OK" : "FAIL");
+
         SkiEntitiesShutdown(&entities);
         return 0;
     }
@@ -255,6 +283,8 @@ int main(int argc, char **argv) {
         (SkiPathsResolveEngine(&paths, "assets/audio/shutter.wav", shutterProbe, sizeof(shutterProbe)) && FileExists(shutterProbe))) {
         shutterSfx = SkiAudioLoadSound(&audio, "assets/audio/shutter.wav", SKI_AUDIO_SCOPE_PERSISTENT);
         }
+
+    SkiStorage storage = SkiStorageInit(&paths);
 
     // Grab raylib's built-in default shader safely for restore-before-unload cleanup
     Material tmpMat = LoadMaterialDefault();
