@@ -6,6 +6,7 @@
 #include "render/shaders.h"
 #include "render/env.h"
 #include "render/particles.h"
+#include "render/assets.h"
 #include "scenes/no_game.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,19 @@ int main(int argc, char **argv) {
         if (!paths.has_game) {
             printf("[Ski] Pass a valid game folder containing %s to run headless.\n", paths.entry_script);
         }
+        // In headless branch (optional verification):
+        SkiAssetCache assets = SkiAssetsInit(&paths, NULL, (Shader){ 0 }, true);
+        SkiAssetId p1 = SkiAssetsLoadPrimitive(&assets,
+            (SkiPrimitiveDesc){ .shape = SKI_PRIM_SPHERE, .a = 1.0f, .seg_a = 16, .seg_b = 16 },
+            (SkiModelLoadOpts){ .scope = SKI_ASSET_SCOPE_SCENE, .build_outline = true });
+        SkiAssetId p2 = SkiAssetsLoadPrimitive(&assets,
+            (SkiPrimitiveDesc){ .shape = SKI_PRIM_SPHERE, .a = 1.0f, .seg_a = 16, .seg_b = 16 },
+            (SkiModelLoadOpts){ .scope = SKI_ASSET_SCOPE_SCENE, .build_outline = true });
+        SkiAssetsUnloadScope(&assets, SKI_ASSET_SCOPE_SCENE);
+        printf("[Ski] Step 7 headless asset check: dedup=%s, scoped_unload=%s\n",
+               SKI_HANDLE_EQ(p1, p2) ? "OK" : "FAIL",
+               !SkiAssetsIsValid(&assets, p1) ? "OK" : "FAIL");
+        SkiAssetsUnloadAll(&assets);
         return 0;
     }
 
@@ -49,6 +63,7 @@ int main(int argc, char **argv) {
         CloseWindow();
         return 1;
     }
+    SkiAssetCache assets = SkiAssetsInit(&paths, &shaders, defaultShader, false);
 
     SkiEnv env = SkiEnvInit(&shaders, defaultShader, false);
     SkiParticleSystem particles = SkiParticlesInit(&shaders, defaultShader, false);
@@ -72,6 +87,7 @@ int main(int argc, char **argv) {
                 SkiEnvBindShaders(&env, &shaders);
                 SkiParticlesBindShaders(&particles, &shaders);
                 SkiNoGameBindShaders(&noGame, &shaders);
+                SkiAssetsBindShaders(&assets, &shaders); // runs after new shader IDs are created
                 snprintf(statusMsg, sizeof(statusMsg), "Shaders hot-reloaded!");
             } else {
                 snprintf(statusMsg, sizeof(statusMsg), "Shader reload failed (kept previous)");
@@ -147,6 +163,7 @@ int main(int argc, char **argv) {
     SkiParticlesUnload(&particles);
     SkiEnvUnload(&env);
     SkiShadersUnloadShadowmap(shadowMap);
+    SkiAssetsUnloadAll(&assets);
     SkiShadersUnload(&shaders);
     CloseWindow();
 
