@@ -192,6 +192,18 @@ target_link_libraries(ski PRIVATE
         cjson
 )
 
+if(MINGW)
+    get_filename_component(MINGW_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    add_custom_command(TARGET ski POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${MINGW_BIN_DIR}/libgcc_s_seh-1.dll"
+            "${MINGW_BIN_DIR}/libstdc++-6.dll"
+            "${MINGW_BIN_DIR}/libwinpthread-1.dll"
+            "$<TARGET_FILE_DIR:ski>"
+            COMMENT "Copying MinGW runtime DLLs next to ski.exe"
+    )
+endif()
+
 if(SKI_ENABLE_NET)
     target_compile_definitions(ski PRIVATE SKI_HAS_ENET=1)
     target_link_libraries(ski PRIVATE enet)
