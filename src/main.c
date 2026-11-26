@@ -1,0 +1,154 @@
+#include "raylib.h"
+#include "raymath.h"
+#include "rlgl.h"
+#include "core/paths.h"
+#include "core/config.h"
+#include "render/shaders.h"
+#include "render/env.h"
+#include "render/particles.h"
+#include "scenes/no_game.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(int argc, char **argv) {
+    srand(42);
+
+    SkiConfig cfg;
+    SkiConfigSetDefaults(&cfg);
+    if (!SkiConfigParseCLI(&cfg, argc, argv)) return 0;
+
+    SkiPaths paths;
+    SkiPathsInit(&paths, cfg.game_dir_arg);
+
+    char conf_err[256] = { 0 };
+    if (!SkiConfigLoadConfLua(&cfg, &paths, conf_err, sizeof(conf_err))) {
+        printf("[Ski] %s\n", conf_err);
+    }
+    SkiPathsApplyEntryScript(&paths, cfg.entry_script);
+
+    if (cfg.headless) {
+        printf("[Ski] Headless mode: %s\n", paths.status_reason);
+        if (!paths.has_game) {
+            printf("[Ski] Pass a valid game folder containing %s to run headless.\n", paths.entry_script);
+        }
+        return 0;
+    }
+
+    SetConfigFlags(SkiConfigBuildWindowFlags(&cfg));
+    InitWindow(cfg.window_width, cfg.window_height, cfg.title);
+    if (cfg.target_fps > 0) SetTargetFPS(cfg.target_fps);
+
+    // Grab raylib's built-in default shader safely for restore-before-unload cleanup
+    Material tmpMat = LoadMaterialDefault();
+    Shader defaultShader = tmpMat.shader;
+    UnloadMaterial(tmpMat);
+
+    SkiShaderBundle shaders = { 0 };
+    if (!SkiShadersReload(&shaders, &paths, defaultShader)) {
+        TraceLog(LOG_ERROR, "SKI: Failed to load core shaders from shaders/ directory");
+        CloseWindow();
+        return 1;
+    }
+
+    SkiEnv env = SkiEnvInit(&shaders, defaultShader, false);
+    SkiParticleSystem particles = SkiParticlesInit(&shaders, defaultShader, false);
+    RenderTexture2D shadowMap = SkiShadersLoadShadowmap(cfg.shadow_resolution, cfg.shadow_resolution);
+
+    // Built-in fallback scene (Lua game runner attaches in Milestone 6)
+    SkiNoGameScene noGame = SkiNoGameInit(&shaders, defaultShader, &env, &particles, false);
+
+    int screenshotIndex = 1;
+    char statusMsg[96] = { 0 };
+    float statusTimer  = 0.0f;
+
+    while (!WindowShouldClose()) {
+        float dt = GetFrameTime();
+        if (dt > 0.1f) dt = 0.1f;
+        if (statusTimer > 0.0f) statusTimer -= dt;
+
+        // Global Engine Hotkeys
+        if (IsKeyPressed(KEY_F5)) {
+            if (SkiShadersReload(&shaders, &paths, defaultShader)) {
+                SkiEnvBindShaders(&env, &shaders);
+                SkiParticlesBindShaders(&particles, &shaders);
+                SkiNoGameBindShaders(&noGame, &shaders);
+                snprintf(statusMsg, sizeof(statusMsg), "Shaders hot-reloaded!");
+            } else {
+                snprintf(statusMsg, sizeof(statusMsg), "Shader reload failed (kept previous)");
+            }
+            statusTimer = 2.5f;
+        }
+        bool captureScreenshot = IsKeyPressed(KEY_F1);
+
+        SkiNoGameUpdate(&noGame, &env, &particles, dt);
+
+        // ---------------------------------------------------------------------
+        // PASS 1: Texel-snapped directional shadow depth pass
+        // ---------------------------------------------------------------------
+        Camera3D lightCam = SkiEnvBuildLightCamera(&env, SkiNoGameGetShadowFocus(&noGame));
+        Matrix lightView = { 0 };
+        Matrix lightProj = { 0 };
+
+        BeginTextureMode(shadowMap);
+            ClearBackground(WHITE);
+            BeginMode3D(lightCam);
+                lightView = rlGetMatrixModelview();
+                lightProj = SkiEnvBuildSnappedLightProj(&env, lightView, cfg.shadow_resolution);
+                rlSetMatrixProjection(lightProj);
+                SkiNoGameDrawShadowPass(&noGame, &shaders);
+            EndMode3D();
+        EndTextureMode();
+
+        Matrix lightVP = MatrixMultiply(lightView, lightProj);
+
+        // ---------------------------------------------------------------------
+        // PASS 2: Sky dome + toon scene + ink outlines + particles + HUD
+        // ---------------------------------------------------------------------
+        Camera3D renderCam = SkiNoGameGetRenderCamera(&noGame, &particles);
+
+        BeginDrawing();
+            ClearBackground(SkiEnvGetClearColor(&env));
+            SkiEnvPushUniforms(&env, &shaders, renderCam.position, lightVP);
+
+            BeginMode3D(renderCam);
+                SkiEnvDrawSkyDome(&env, renderCam.position);
+                SkiShadersBindExtraTextures(shadowMap, env.toon_ramp);
+
+                SkiNoGameDrawMainPass(&noGame, &shaders, &env);
+                SkiParticlesDrawToon(&particles, &shaders);
+                SkiParticlesDrawUnlit(&particles, &env);
+            EndMode3D();
+
+            SkiShadersUnbindExtraTextures();
+            SkiParticlesDrawSpeedLines2D(&particles, &env, GetScreenWidth(), GetScreenHeight());
+            SkiNoGameDrawHUD(&noGame, &paths, &env, &particles);
+
+            if (captureScreenshot) {
+                char filename[64];
+                do {
+                    snprintf(filename, sizeof(filename), "screenshot_%03d.png", screenshotIndex++);
+                } while (FileExists(filename));
+
+                TakeScreenshot(filename);
+                // TODO(SFX): Play subtle camera shutter click SFX here
+                snprintf(statusMsg, sizeof(statusMsg), "Saved %s", filename);
+                statusTimer = 2.0f;
+            }
+
+            if (statusTimer > 0.0f) {
+                int sh = GetScreenHeight();
+                DrawRectangle(16, sh - 46, 400, 32, Fade(BLACK, 0.72f));
+                DrawText(statusMsg, 26, sh - 38, 17, RAYWHITE);
+            }
+        EndDrawing();
+    }
+
+    SkiNoGameUnload(&noGame);
+    SkiParticlesUnload(&particles);
+    SkiEnvUnload(&env);
+    SkiShadersUnloadShadowmap(shadowMap);
+    SkiShadersUnload(&shaders);
+    CloseWindow();
+
+    return 0;
+}
