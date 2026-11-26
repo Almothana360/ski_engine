@@ -301,6 +301,8 @@ int main(int argc, char **argv) {
     SkiAssetCache assets = SkiAssetsInit(&paths, &shaders, defaultShader, false);
     SkiTerrain terrain = SkiTerrainInit(&paths, &shaders, defaultShader, false);
     SkiEntityPool entities = SkiEntitiesInit(false);
+    SkiPhysicsWorld *physics = SkiPhysicsCreate(SkiPhysicsDefaultConfig());
+    SkiEntitiesSetDestroyCallback(&entities, SkiPhysicsOnEntityDestroyed, physics);
     SkiEnv env = SkiEnvInit(&shaders, defaultShader, false);
     SkiParticleSystem particles = SkiParticlesInit(&shaders, defaultShader, false);
     SkiParticleSfxBank defaultSfx = { 0 }; // Populated by games via engine.assets/engine.audio
@@ -310,8 +312,10 @@ int main(int argc, char **argv) {
     .entities  = &entities,
     .assets    = &assets,
     .terrain   = &terrain,
-    .particles = &particles
-});
+    .particles = &particles,
+    .clear_physics = SkiPhysicsClearScene,
+    .physics_user = physics
+    });
 
     // Built-in fallback scene (Lua game runner attaches in Milestone 6)
     SkiNoGameScene noGame = SkiNoGameInit(&shaders, defaultShader, &env, &particles, false);
@@ -428,6 +432,7 @@ int main(int argc, char **argv) {
     SkiShadersUnloadShadowmap(shadowMap);
     SkiSceneShutdown(&scenes);
     SkiEntitiesShutdown(&entities);
+    SkiPhysicsDestroy(physics);
     SkiTerrainUnload(&terrain);
     SkiAssetsUnloadAll(&assets);
     SkiShadersUnload(&shaders);

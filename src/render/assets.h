@@ -8,6 +8,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define SKI_MAX_ASSETS 512
 
 typedef enum SkiAssetType {
@@ -123,5 +127,9 @@ SkiModelAsset *SkiAssetsGetModel(SkiAssetCache *cache, SkiAssetId id);
 const SkiModelAsset *SkiAssetsGetModelConst(const SkiAssetCache *cache, SkiAssetId id);
 Texture2D *SkiAssetsGetTexture(SkiAssetCache *cache, SkiAssetId id);
 Font *SkiAssetsGetFont(SkiAssetCache *cache, SkiAssetId id);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

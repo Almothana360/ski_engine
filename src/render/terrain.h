@@ -8,6 +8,9 @@
 #include "render/assets.h"
 #include <stdbool.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 // Max samples per axis (254 * 254 = 64,516 vertices, safely within 16-bit Mesh indices)
 #define SKI_TERRAIN_MAX_GRID 254
 
@@ -74,4 +77,7 @@ bool SkiTerrainRaycast(const SkiTerrain *terrain, Ray ray, float max_dist,
 void SkiTerrainDrawShadowPass(SkiTerrain *terrain, const SkiShaderBundle *shaders);
 void SkiTerrainDraw(SkiTerrain *terrain, const SkiShaderBundle *shaders);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

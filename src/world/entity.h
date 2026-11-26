@@ -8,6 +8,9 @@
 #include "render/assets.h"
 #include <stdbool.h>
 #include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #define SKI_MAX_ENTITIES 4096
 
@@ -123,4 +126,7 @@ void SkiEntitiesDrawToonPass(const SkiEntityPool *pool, SkiAssetCache *assets,
 void SkiEntitiesDrawOutlinePass(const SkiEntityPool *pool, SkiAssetCache *assets,
                                 const SkiShaderBundle *shaders, const SkiEnv *env);
 
+#ifdef __cplusplus
+}
+#endif
 #endif
