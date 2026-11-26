@@ -165,6 +165,7 @@ set(SKI_SOURCES
         src/core/config.c
         src/core/input.c
         src/core/storage.c
+        src/core/debug_ui.c
         src/audio/audio.c
         src/render/shaders.c
         src/render/env.c

@@ -20,95 +20,7 @@
 #include <audio/audio.h>
 #include "core/storage.h"
 #include "physics/physics.h"
-
-static void DrawStickGauge(Vector2 center, float radius, float deadzone, Vector2 value, const char *label) {
-    DrawCircleV(center, radius, Fade(BLACK, 0.35f));
-    DrawCircleLines((int)center.x, (int)center.y, radius, Fade(LIGHTGRAY, 0.65f));
-    DrawCircleLines((int)center.x, (int)center.y, radius * deadzone, Fade(GOLD, 0.45f));
-
-    // Crosshair
-    DrawLine((int)(center.x - radius), (int)center.y, (int)(center.x + radius), (int)center.y, Fade(GRAY, 0.35f));
-    DrawLine((int)center.x, (int)(center.y - radius), (int)center.x, (int)(center.y + radius), Fade(GRAY, 0.35f));
-
-    // Live stick dot
-    Vector2 dot = {
-        center.x + value.x * (radius - 4.0f),
-        center.y + value.y * (radius - 4.0f)
-    };
-    bool active = (fabsf(value.x) > 0.01f || fabsf(value.y) > 0.01f);
-    DrawLineEx(center, dot, 2.0f, active ? SKYBLUE : DARKGRAY);
-    DrawCircleV(dot, 5.0f, active ? GREEN : LIGHTGRAY);
-
-    DrawText(label, (int)(center.x - radius), (int)(center.y + radius + 5), 12, LIGHTGRAY);
-    DrawText(TextFormat("%.2f, %.2f", value.x, value.y),
-             (int)(center.x - radius), (int)(center.y + radius + 19), 12, active ? RAYWHITE : GRAY);
-}
-
-static void DrawTriggerBar(int x, int y, int w, int h, float value, float threshold, const char *label) {
-    DrawText(label, x, y + 1, 13, LIGHTGRAY);
-    int barX = x + 28;
-    int barW = w - 72;
-
-    DrawRectangle(barX, y, barW, h, Fade(BLACK, 0.45f));
-    Color fill = (value >= threshold) ? LIME : SKYBLUE;
-    DrawRectangle(barX, y, (int)(barW * value), h, fill);
-
-    // Threshold tick mark
-    int tickX = barX + (int)(barW * threshold);
-    DrawLine(tickX, y - 1, tickX, y + h + 1, GOLD);
-    DrawRectangleLines(barX, y, barW, h, Fade(LIGHTGRAY, 0.5f));
-
-    DrawText(TextFormat("%.2f", value), barX + barW + 6, y + 1, 13, RAYWHITE);
-}
-
-static void DrawInputTestHUD(const SkiInput *in) {
-    const int x = 16;
-    const int y = 16;
-    const int w = 290;
-    const int h = 236;
-
-    DrawRectangleRounded((Rectangle){ (float)x, (float)y, (float)w, (float)h },
-                         0.08f, 6, Fade((Color){ 16, 20, 34, 255 }, 0.84f));
-    DrawRectangleRoundedLinesEx((Rectangle){ (float)x, (float)y, (float)w, (float)h },
-                                0.08f, 6, 1.5f, Fade(SKYBLUE, 0.55f));
-
-    // Header: connection & active device
-    DrawText(in->gamepad_connected ? "PAD: CONNECTED" : "PAD: NONE",
-             x + 12, y + 10, 14, in->gamepad_connected ? LIME : ORANGE);
-
-    const char *dev = SkiInputGetActiveDeviceName(in);
-    DrawText(TextFormat("ACTIVE: %s", dev),
-             x + 148, y + 10, 13,
-             (in->active_device == SKI_INPUT_DEVICE_GAMEPAD) ? SKYBLUE : GOLD);
-
-    if (in->gamepad_connected) {
-        DrawText(TextFormat("%.34s", in->gamepad_name), x + 12, y + 28, 12, GRAY);
-    } else {
-        DrawText("Connect controller or test WASD/Mouse", x + 12, y + 28, 12, GRAY);
-    }
-
-    // Stick gauges
-    DrawStickGauge((Vector2){ (float)(x + 74),  (float)(y + 84) }, 34.0f, in->stick_deadzone, in->move_stick, "MOVE (L/WASD)");
-    DrawStickGauge((Vector2){ (float)(x + 214), (float)(y + 84) }, 34.0f, in->stick_deadzone, in->aim_stick,  "AIM (R-STICK)");
-
-    // Analog triggers
-    DrawTriggerBar(x + 12, y + 158, w - 24, 14, in->left_trigger,  in->trigger_threshold, "LT");
-    DrawTriggerBar(x + 12, y + 178, w - 24, 14, in->right_trigger, in->trigger_threshold, "RT");
-
-    // Semantic action pills
-    const char *acts[5] = { "fire", "alt_fire", "dash", "confirm", "pause" };
-    const char *tags[5] = { "FIRE", "ALT",      "DASH", "OK",      "PAUSE" };
-    int px = x + 12;
-    int py = y + 202;
-    for (int i = 0; i < 5; i++) {
-        bool down = SkiInputIsActionDown(in, acts[i]);
-        int pw = 50;
-        DrawRectangleRounded((Rectangle){ (float)px, (float)py, (float)pw, 22.0f },
-                             0.25f, 4, down ? LIME : Fade(DARKGRAY, 0.65f));
-        DrawText(tags[i], px + 6, py + 5, 11, down ? BLACK : LIGHTGRAY);
-        px += pw + 4;
-    }
-}
+#include "core/debug_ui.h"
 
 int main(int argc, char **argv) {
     srand(42);
@@ -317,14 +229,14 @@ int main(int argc, char **argv) {
     .physics_user = physics
     });
 
+    SkiDebugUI debugUI = SkiDebugInit(false);
+
     // Built-in fallback scene (Lua game runner attaches in Milestone 6)
     SkiNoGameScene noGame = SkiNoGameInit(&shaders, defaultShader, &env, &particles, false);
 
     int screenshotIndex = 1;
     char statusMsg[96] = { 0 };
     float statusTimer  = 0.0f;
-
-    bool showInputTest = true;
 
     while (!WindowShouldClose()) {
         float dt = GetFrameTime();
@@ -334,7 +246,7 @@ int main(int argc, char **argv) {
         // Input catching
         SkiInputUpdate(&input, dt);
 
-        if (IsKeyPressed(KEY_F2)) showInputTest = !showInputTest;
+        SkiDebugUpdate(&debugUI, dt);
 
         // Global Engine Hotkeys
         if (IsKeyPressed(KEY_F5)) {
@@ -381,6 +293,20 @@ int main(int argc, char **argv) {
         SkiAudioSetListener(&audio, renderCam);
         SkiAudioUpdate(&audio, dt);
 
+        // debug view
+        SkiDebugContext dbgCtx = {
+            .input      = &input,
+            .camera     = &camera,
+            .env        = &env,
+            .assets     = &assets,
+            .entities   = &entities,
+            .particles  = &particles,
+            .audio      = &audio,
+            .scenes     = &scenes,
+            .physics    = physics,
+            .shadow_map = shadowMap
+        };
+
         BeginDrawing();
             ClearBackground(SkiEnvGetClearColor(&env));
             SkiEnvPushUniforms(&env, &shaders, renderCam.position, lightVP);
@@ -392,15 +318,14 @@ int main(int argc, char **argv) {
                 SkiNoGameDrawMainPass(&noGame, &shaders, &env);
                 SkiParticlesDrawToon(&particles, &shaders);
                 SkiParticlesDrawUnlit(&particles, &env);
+                SkiDebugDraw3D(&debugUI, &dbgCtx);
             EndMode3D();
 
 
             SkiShadersUnbindExtraTextures();
             SkiParticlesDrawSpeedLines2D(&particles, &env, GetScreenWidth(), GetScreenHeight());
             SkiNoGameDrawHUD(&noGame, &paths, &env, &particles);
-            if (showInputTest) {
-                DrawInputTestHUD(&input);
-            }
+            SkiDebugDraw2D(&debugUI, &dbgCtx);
 
             if (captureScreenshot) {
                 char filename[64];
@@ -430,6 +355,7 @@ int main(int argc, char **argv) {
     SkiParticlesUnload(&particles);
     SkiEnvUnload(&env);
     SkiShadersUnloadShadowmap(shadowMap);
+    SkiDebugShutdown(&debugUI);
     SkiSceneShutdown(&scenes);
     SkiEntitiesShutdown(&entities);
     SkiPhysicsDestroy(physics);
