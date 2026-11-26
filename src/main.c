@@ -19,6 +19,7 @@
 #include <string.h>
 #include <audio/audio.h>
 #include "core/storage.h"
+#include "physics/physics.h"
 
 static void DrawStickGauge(Vector2 center, float radius, float deadzone, Vector2 value, const char *label) {
     DrawCircleV(center, radius, Fade(BLACK, 0.35f));
