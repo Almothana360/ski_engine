@@ -7,6 +7,7 @@
 #include "render/env.h"
 #include "render/particles.h"
 #include "render/assets.h"
+#include "render/terrain.h"
 #include "scenes/no_game.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,6 +46,16 @@ int main(int argc, char **argv) {
                SKI_HANDLE_EQ(p1, p2) ? "OK" : "FAIL",
                !SkiAssetsIsValid(&assets, p1) ? "OK" : "FAIL");
         SkiAssetsUnloadAll(&assets);
+
+        SkiTerrain terrain = SkiTerrainInit(&paths, NULL, (Shader){ 0 }, true);
+        SkiTerrainCreateProceduralHills(&terrain, 64, 120.0f, 8.0f, 120.0f, 0.0f, GREEN);
+        Ray testRay = { .position = { 18.0f, 30.0f, 12.0f }, .direction = { 0.0f, -1.0f, 0.0f } };
+        Vector3 hit = { 0 }, nrm = { 0 };
+        bool hitOk = SkiTerrainRaycast(&terrain, testRay, 60.0f, &hit, &nrm);
+        float hSample = SkiTerrainGetHeight(&terrain, 18.0f, 12.0f);
+        printf("[Ski] Step 8 headless terrain check: hit=%s, y=%.3f (sample=%.3f), ny=%.3f\n",
+               hitOk ? "OK" : "FAIL", hit.y, hSample, nrm.y);
+        SkiTerrainUnload(&terrain);
         return 0;
     }
 
@@ -64,6 +75,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     SkiAssetCache assets = SkiAssetsInit(&paths, &shaders, defaultShader, false);
+    SkiTerrain terrain = SkiTerrainInit(&paths, &shaders, defaultShader, false);
 
     SkiEnv env = SkiEnvInit(&shaders, defaultShader, false);
     SkiParticleSystem particles = SkiParticlesInit(&shaders, defaultShader, false);
@@ -88,6 +100,7 @@ int main(int argc, char **argv) {
                 SkiParticlesBindShaders(&particles, &shaders);
                 SkiNoGameBindShaders(&noGame, &shaders);
                 SkiAssetsBindShaders(&assets, &shaders); // runs after new shader IDs are created
+                SkiTerrainBindShaders(&terrain, &shaders);
                 snprintf(statusMsg, sizeof(statusMsg), "Shaders hot-reloaded!");
             } else {
                 snprintf(statusMsg, sizeof(statusMsg), "Shader reload failed (kept previous)");
@@ -163,6 +176,7 @@ int main(int argc, char **argv) {
     SkiParticlesUnload(&particles);
     SkiEnvUnload(&env);
     SkiShadersUnloadShadowmap(shadowMap);
+    SkiTerrainUnload(&terrain);
     SkiAssetsUnloadAll(&assets);
     SkiShadersUnload(&shaders);
     CloseWindow();
