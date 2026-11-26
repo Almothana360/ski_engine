@@ -4,6 +4,7 @@
 #include "raylib.h"
 #include "render/shaders.h"
 #include "render/env.h"
+#include "audio/audio.h"
 #include <stdbool.h>
 
 #define SKI_MAX_PARTICLES 1024
@@ -39,6 +40,18 @@ typedef struct SkiParticle {
     Color end_color;
 } SkiParticle;
 
+typedef struct SkiParticleSfxBank {
+    SkiSoundId smoke_puff;
+    SkiSoundId smoke_loop;
+    SkiSoundId small_explosion;
+    SkiSoundId big_explosion;
+    SkiSoundId muzzle_flash;
+    SkiSoundId debris_bounce;
+    SkiSoundId wind_loop;
+    SkiSoundId wind_gust;
+    SkiSoundId speed_lines_loop;
+} SkiParticleSfxBank;
+
 typedef struct SkiParticleSystem {
     bool headless;
     SkiParticle pool[SKI_MAX_PARTICLES];
@@ -71,10 +84,18 @@ typedef struct SkiParticleSystem {
 
     // Camera impact shake (0.0 - 1.0)
     float camera_shake;
+
+    // Optional SFX audio binding
+    SkiAudio *audio;
+    SkiParticleSfxBank sfx;
+    SkiLoopId active_smoke_loop;
+    SkiLoopId active_wind_loop;
+    SkiLoopId active_speed_loop;
 } SkiParticleSystem;
 
 SkiParticleSystem SkiParticlesInit(const SkiShaderBundle *shaders, Shader defaultShader, bool headless);
 void SkiParticlesBindShaders(SkiParticleSystem *ps, const SkiShaderBundle *shaders);
+void SkiParticlesBindAudio(SkiParticleSystem *ps, SkiAudio *audio, SkiParticleSfxBank bank);
 void SkiParticlesClear(SkiParticleSystem *ps);
 void SkiParticlesUnload(SkiParticleSystem *ps);
 

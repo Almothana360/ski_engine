@@ -126,8 +126,30 @@ void SkiParticlesBindShaders(SkiParticleSystem *ps, const SkiShaderBundle *shade
     ps->toon_cube.materials[0].shader   = shaders->toon;
 }
 
+void SkiParticlesBindAudio(SkiParticleSystem *ps, SkiAudio *audio, SkiParticleSfxBank bank) {
+    if (!ps) return;
+    if (ps->audio) {
+        if (SKI_HANDLE_VALID(ps->active_smoke_loop)) SkiAudioStopLoop(ps->audio, ps->active_smoke_loop);
+        if (SKI_HANDLE_VALID(ps->active_wind_loop))  SkiAudioStopLoop(ps->audio, ps->active_wind_loop);
+        if (SKI_HANDLE_VALID(ps->active_speed_loop)) SkiAudioStopLoop(ps->audio, ps->active_speed_loop);
+    }
+    ps->active_smoke_loop = SKI_INVALID_LOOP;
+    ps->active_wind_loop  = SKI_INVALID_LOOP;
+    ps->active_speed_loop = SKI_INVALID_LOOP;
+    ps->audio             = audio;
+    ps->sfx               = bank;
+}
+
 void SkiParticlesClear(SkiParticleSystem *ps) {
     if (!ps) return;
+    if (ps->audio) {
+        if (SKI_HANDLE_VALID(ps->active_smoke_loop)) SkiAudioStopLoop(ps->audio, ps->active_smoke_loop);
+        if (SKI_HANDLE_VALID(ps->active_wind_loop))  SkiAudioStopLoop(ps->audio, ps->active_wind_loop);
+        if (SKI_HANDLE_VALID(ps->active_speed_loop)) SkiAudioStopLoop(ps->audio, ps->active_speed_loop);
+    }
+    ps->active_smoke_loop = SKI_INVALID_LOOP;
+    ps->active_wind_loop  = SKI_INVALID_LOOP;
+    ps->active_speed_loop = SKI_INVALID_LOOP;
     memset(ps->pool, 0, sizeof(ps->pool));
     ps->active_count = 0;
     ps->smoke_emitter_enabled = false;
@@ -162,10 +184,15 @@ void SkiParticlesSetSmokeEmitter(SkiParticleSystem *ps, bool enabled, Vector3 or
     ps->smoke_emitter_enabled = enabled;
     ps->smoke_origin = origin;
 
-    if (!was_enabled && enabled) {
-        // TODO(SFX): Start / resume chimney smoke ambient loop SFX at `origin`
-    } else if (was_enabled && !enabled) {
-        // TODO(SFX): Stop / pause chimney smoke ambient loop SFX
+    if (ps->audio && SKI_HANDLE_VALID(ps->sfx.smoke_loop)) {
+        if (!was_enabled && enabled) {
+            ps->active_smoke_loop = SkiAudioPlayLoop3D(ps->audio, ps->sfx.smoke_loop, origin, 0.35f, 1.0f, 3.0f, 24.0f);
+        } else if (was_enabled && !enabled && SKI_HANDLE_VALID(ps->active_smoke_loop)) {
+            SkiAudioStopLoop(ps->audio, ps->active_smoke_loop);
+            ps->active_smoke_loop = SKI_INVALID_LOOP;
+        } else if (enabled && SKI_HANDLE_VALID(ps->active_smoke_loop)) {
+            SkiAudioSetLoopPosition(ps->audio, ps->active_smoke_loop, origin);
+        }
     }
 }
 
@@ -176,10 +203,13 @@ void SkiParticlesSetWind(SkiParticleSystem *ps, bool enabled, Vector3 dir, float
     ps->wind_direction = SafeNormalize((Vector3){ dir.x, 0.0f, dir.z }, (Vector3){ 1.0f, 0.0f, 0.0f });
     ps->wind_strength = fmaxf(0.2f, strength);
 
-    if (!was_enabled && enabled) {
-        // TODO(SFX): Fade-in gentle wind/breeze + rustling leaves ambient loop SFX
-    } else if (was_enabled && !enabled) {
-        // TODO(SFX): Fade-out gentle wind/breeze ambient loop SFX
+    if (ps->audio && SKI_HANDLE_VALID(ps->sfx.wind_loop)) {
+        if (!was_enabled && enabled) {
+            ps->active_wind_loop = SkiAudioPlayLoop(ps->audio, ps->sfx.wind_loop, 0.30f, 1.0f);
+        } else if (was_enabled && !enabled && SKI_HANDLE_VALID(ps->active_wind_loop)) {
+            SkiAudioStopLoop(ps->audio, ps->active_wind_loop);
+            ps->active_wind_loop = SKI_INVALID_LOOP;
+        }
     }
 }
 
@@ -231,7 +261,12 @@ void SkiParticlesSpawnSmoke(SkiParticleSystem *ps, Vector3 origin, float scale, 
 void SkiParticlesSpawnSmallExplosion(SkiParticleSystem *ps, Vector3 origin) {
     if (!ps || ps->headless) return;
 
-    // TODO(SFX): Play small explosion / grenade pop SFX with slight pitch variation at `origin`
+    if (ps->audio && SKI_HANDLE_VALID(ps->sfx.small_explosion)) {
+        SkiPlayOpts opt = SkiAudioDefaultPlayOpts();
+        opt.volume = 0.85f;
+        opt.pitch_jitter = 0.08f;
+        SkiAudioPlay3D(ps->audio, ps->sfx.small_explosion, origin, opt);
+    }
     SkiParticlesAddShake(ps, 0.28f);
 
     // 1. Expanding ground shockwave ring
@@ -331,7 +366,12 @@ void SkiParticlesSpawnSmallExplosion(SkiParticleSystem *ps, Vector3 origin) {
 void SkiParticlesSpawnMuzzleFlash(SkiParticleSystem *ps, Vector3 origin, Vector3 forward) {
     if (!ps || ps->headless) return;
 
-    // TODO(SFX): Play sharp gunshot / muzzle crack (+ optional brass shell clink) SFX at `origin`
+    if (ps->audio && SKI_HANDLE_VALID(ps->sfx.muzzle_flash)) {
+        SkiPlayOpts opt = SkiAudioDefaultPlayOpts();
+        opt.volume = 0.72f;
+        opt.pitch_jitter = 0.10f;
+        SkiAudioPlay3D(ps->audio, ps->sfx.muzzle_flash, origin, opt);
+    }
     Vector3 dir = SafeNormalize(forward, (Vector3){ 1.0f, 0.0f, 0.0f });
     SkiParticlesAddShake(ps, 0.12f);
 
@@ -391,7 +431,13 @@ void SkiParticlesSpawnMuzzleFlash(SkiParticleSystem *ps, Vector3 origin, Vector3
 void SkiParticlesSpawnBigExplosion(SkiParticleSystem *ps, Vector3 origin) {
     if (!ps || ps->headless) return;
 
-    // TODO(SFX): Play layered big explosion SFX (sub-bass impact + roar + crackling debris rumble) at `origin`
+    if (ps->audio && SKI_HANDLE_VALID(ps->sfx.big_explosion)) {
+        SkiPlayOpts opt = SkiAudioDefaultPlayOpts();
+        opt.volume = 1.0f;
+        opt.pitch_jitter = 0.05f;
+        opt.max_dist = 65.0f;
+        SkiAudioPlay3D(ps->audio, ps->sfx.big_explosion, origin, opt);
+    }
     SkiParticlesAddShake(ps, 0.85f);
 
     // 1. Primary + secondary ground shockwave rings
@@ -559,10 +605,16 @@ void SkiParticlesUpdate(SkiParticleSystem *ps, float dt, Vector3 focusPos, float
     float prevIntensity = ps->speed_lines_intensity;
     ps->speed_lines_intensity += (targetSpeedLines - ps->speed_lines_intensity) * Clamp(dt * 9.0f, 0.0f, 1.0f);
 
-    if (prevIntensity <= 0.05f && ps->speed_lines_intensity > 0.05f) {
-        // TODO(SFX): Start / fade-in high-speed wind-rush loop SFX (scale by `ps->speed_lines_intensity`)
-    } else if (prevIntensity > 0.05f && ps->speed_lines_intensity <= 0.05f) {
-        // TODO(SFX): Fade-out / stop high-speed wind-rush loop SFX
+    if (ps->audio && SKI_HANDLE_VALID(ps->sfx.speed_lines_loop)) {
+        if (prevIntensity <= 0.05f && ps->speed_lines_intensity > 0.05f) {
+            ps->active_speed_loop = SkiAudioPlayLoop(ps->audio, ps->sfx.speed_lines_loop,
+                                                     ps->speed_lines_intensity * 0.45f, 1.0f);
+        } else if (prevIntensity > 0.05f && ps->speed_lines_intensity <= 0.05f) {
+            SkiAudioStopLoop(ps->audio, ps->active_speed_loop);
+            ps->active_speed_loop = SKI_INVALID_LOOP;
+        } else if (SKI_HANDLE_VALID(ps->active_speed_loop)) {
+            SkiAudioSetLoopVolume(ps->audio, ps->active_speed_loop, ps->speed_lines_intensity * 0.45f);
+        }
     }
 
     if (ps->speed_lines_intensity > 0.01f) {
@@ -624,7 +676,13 @@ void SkiParticlesUpdate(SkiParticleSystem *ps, float dt, Vector3 focusPos, float
             if (p->pos.y < halfH) {
                 p->pos.y = halfH;
                 if (fabsf(p->vel.y) > 1.8f) {
-                    // TODO(SFX): Play quiet debris chunk thud/bounce SFX at `p->pos`
+                    if (ps->audio && SKI_HANDLE_VALID(ps->sfx.debris_bounce)) {
+                        SkiPlayOpts opt = SkiAudioDefaultPlayOpts();
+                        opt.volume = Clamp(fabsf(p->vel.y) / 14.0f, 0.12f, 0.45f);
+                        opt.pitch_jitter = 0.14f;
+                        opt.max_dist = 24.0f;
+                        SkiAudioPlay3D(ps->audio, ps->sfx.debris_bounce, p->pos, opt);
+                    }
                 }
                 p->vel.y = -p->vel.y * 0.42f;
                 p->vel.x *= 0.72f;

@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include "core/input.h"
 #include <math.h>
+#include <audio/audio.h>
 
 static void DrawStickGauge(Vector2 center, float radius, float deadzone, Vector2 value, const char *label) {
     DrawCircleV(center, radius, Fade(BLACK, 0.35f));
@@ -225,6 +226,15 @@ int main(int argc, char **argv) {
                followOk ? "OK" : "FAIL",
                shakeOk ? "OK" : "FAIL",
                baseC.position.x, baseC.position.y, baseC.position.z);
+
+        SkiAudio audio = SkiAudioInit(&paths, true);
+        SkiAudioSetMasterVolume(&audio, 0.8f);
+        SkiAudioSetSfxVolume(&audio, 0.75f);
+        SkiAudioUpdate(&audio, 1.0f / 60.0f);
+        printf("[Ski] Step 13 headless audio check: device_ready=%s, master=%.2f, sfx=%.2f\n",
+               audio.device_ready ? "YES" : "NO(expected)", audio.master_volume, audio.sfx_volume);
+        SkiAudioShutdown(&audio);
+
         SkiEntitiesShutdown(&entities);
         return 0;
     }
@@ -237,6 +247,14 @@ int main(int argc, char **argv) {
     SkiInput input = SkiInputInit(false);
 
     SkiCameraCtrl camera = SkiCameraInit(false);
+
+    SkiAudio audio = SkiAudioInit(&paths, false);
+    SkiSoundId shutterSfx = SKI_INVALID_SOUND;
+    char shutterProbe[SKI_PATH_MAX];
+    if ((SkiPathsResolveGame(&paths, "assets/audio/shutter.wav", shutterProbe, sizeof(shutterProbe)) && FileExists(shutterProbe)) ||
+        (SkiPathsResolveEngine(&paths, "assets/audio/shutter.wav", shutterProbe, sizeof(shutterProbe)) && FileExists(shutterProbe))) {
+        shutterSfx = SkiAudioLoadSound(&audio, "assets/audio/shutter.wav", SKI_AUDIO_SCOPE_PERSISTENT);
+        }
 
     // Grab raylib's built-in default shader safely for restore-before-unload cleanup
     Material tmpMat = LoadMaterialDefault();
@@ -254,6 +272,8 @@ int main(int argc, char **argv) {
     SkiEntityPool entities = SkiEntitiesInit(false);
     SkiEnv env = SkiEnvInit(&shaders, defaultShader, false);
     SkiParticleSystem particles = SkiParticlesInit(&shaders, defaultShader, false);
+    SkiParticleSfxBank defaultSfx = { 0 }; // Populated by games via engine.assets/engine.audio
+    SkiParticlesBindAudio(&particles, &audio, defaultSfx);
     RenderTexture2D shadowMap = SkiShadersLoadShadowmap(cfg.shadow_resolution, cfg.shadow_resolution);
     SkiSceneManager scenes = SkiSceneInit((SkiSceneCleanupTargets){
     .entities  = &entities,
@@ -323,6 +343,9 @@ int main(int argc, char **argv) {
         // ---------------------------------------------------------------------
         Camera3D renderCam = SkiNoGameGetRenderCamera(&noGame, &particles);
         SkiInputUpdateWorldRay(&input, renderCam, &terrain, 0.0f);
+        SkiAudioSetListener(&audio, renderCam);
+        SkiAudioUpdate(&audio, dt);
+
         BeginDrawing();
             ClearBackground(SkiEnvGetClearColor(&env));
             SkiEnvPushUniforms(&env, &shaders, renderCam.position, lightVP);
@@ -335,6 +358,7 @@ int main(int argc, char **argv) {
                 SkiParticlesDrawToon(&particles, &shaders);
                 SkiParticlesDrawUnlit(&particles, &env);
             EndMode3D();
+
 
             SkiShadersUnbindExtraTextures();
             SkiParticlesDrawSpeedLines2D(&particles, &env, GetScreenWidth(), GetScreenHeight());
@@ -350,7 +374,11 @@ int main(int argc, char **argv) {
                 } while (FileExists(filename));
 
                 TakeScreenshot(filename);
-                // TODO(SFX): Play subtle camera shutter click SFX here
+                if (SKI_HANDLE_VALID(shutterSfx)) {
+                    SkiPlayOpts opt = SkiAudioDefaultPlayOpts();
+                    opt.volume = 0.65f;
+                    SkiAudioPlay(&audio, shutterSfx, opt);
+                }
                 snprintf(statusMsg, sizeof(statusMsg), "Saved %s", filename);
                 statusTimer = 2.0f;
             }
@@ -373,6 +401,7 @@ int main(int argc, char **argv) {
     SkiAssetsUnloadAll(&assets);
     SkiShadersUnload(&shaders);
     CloseWindow();
+    SkiAudioShutdown(&audio);
 
     return 0;
 }
