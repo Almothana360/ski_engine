@@ -9,6 +9,7 @@
 #include "render/assets.h"
 #include "render/terrain.h"
 #include "scenes/no_game.h"
+#include "world/entity.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -56,6 +57,28 @@ int main(int argc, char **argv) {
         printf("[Ski] Step 8 headless terrain check: hit=%s, y=%.3f (sample=%.3f), ny=%.3f\n",
                hitOk ? "OK" : "FAIL", hit.y, hSample, nrm.y);
         SkiTerrainUnload(&terrain);
+
+        SkiEntityPool entities = SkiEntitiesInit(true);
+        SkiEntitySpawnDesc d1 = SkiEntityDefaultSpawnDesc(SKI_INVALID_ASSET);
+        d1.position = (Vector3){ 2.0f, 1.0f, -3.0f };
+        SkiEntityId e1 = SkiEntitiesSpawn(&entities, d1);
+
+        SkiEntitySpawnDesc d2 = SkiEntityDefaultSpawnDesc(SKI_INVALID_ASSET);
+        d2.flags |= SKI_ENTITY_PERSISTENT;
+        SkiEntityId e2 = SkiEntitiesSpawn(&entities, d2);
+
+        SkiEntitiesDestroy(&entities, e1);
+        bool invalidAfterQueue = !SkiEntitiesIsValid(&entities, e1);
+        SkiEntitiesFlushDestroy(&entities);
+        SkiEntityId e3 = SkiEntitiesSpawn(&entities, d1); // Reuses slot 0 with generation 2
+
+        SkiEntitiesClearScene(&entities); // Clears e3, keeps persistent e2
+        printf("[Ski] Step 9 headless entity check: deferred=%s, gen_bump=%s, persist=%s (active=%d)\n",
+               invalidAfterQueue ? "OK" : "FAIL",
+               (SkiHandleIndex(e1.raw) == SkiHandleIndex(e3.raw) && SkiHandleGen(e3.raw) == 2) ? "OK" : "FAIL",
+               (SkiEntitiesIsValid(&entities, e2) && !SkiEntitiesIsValid(&entities, e3)) ? "OK" : "FAIL",
+               entities.active_count);
+        SkiEntitiesShutdown(&entities);
         return 0;
     }
 
@@ -76,7 +99,7 @@ int main(int argc, char **argv) {
     }
     SkiAssetCache assets = SkiAssetsInit(&paths, &shaders, defaultShader, false);
     SkiTerrain terrain = SkiTerrainInit(&paths, &shaders, defaultShader, false);
-
+    SkiEntityPool entities = SkiEntitiesInit(false);
     SkiEnv env = SkiEnvInit(&shaders, defaultShader, false);
     SkiParticleSystem particles = SkiParticlesInit(&shaders, defaultShader, false);
     RenderTexture2D shadowMap = SkiShadersLoadShadowmap(cfg.shadow_resolution, cfg.shadow_resolution);
@@ -176,6 +199,7 @@ int main(int argc, char **argv) {
     SkiParticlesUnload(&particles);
     SkiEnvUnload(&env);
     SkiShadersUnloadShadowmap(shadowMap);
+    SkiEntitiesShutdown(&entities);
     SkiTerrainUnload(&terrain);
     SkiAssetsUnloadAll(&assets);
     SkiShadersUnload(&shaders);

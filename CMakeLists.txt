@@ -168,6 +168,7 @@ set(SKI_SOURCES
         src/render/particles.c
         src/render/assets.c
         src/render/terrain.c
+        src/world/entity.c
         src/scenes/no_game.c
         src/physics/physics_jolt.cpp
 )
