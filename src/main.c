@@ -10,6 +10,7 @@
 #include "render/terrain.h"
 #include "scenes/no_game.h"
 #include "world/entity.h"
+#include "world/scene.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -79,6 +80,33 @@ int main(int argc, char **argv) {
                (SkiEntitiesIsValid(&entities, e2) && !SkiEntitiesIsValid(&entities, e3)) ? "OK" : "FAIL",
                entities.active_count);
         SkiEntitiesShutdown(&entities);
+
+        SkiSceneManager scenes = SkiSceneInit((SkiSceneCleanupTargets){
+    .entities  = &entities,
+    .assets    = &assets,
+    .terrain   = &terrain,
+    .particles = NULL
+});
+        SkiSceneRegister(&scenes, "survivor", "scenes/survivor.lua");
+        SkiSceneRegister(&scenes, "levelup",  "scenes/levelup.lua");
+
+        SkiSceneRequestLoad(&scenes, "survivor");
+        SkiSceneProcessPending(&scenes);
+
+        SkiSceneRequestPushOverlay(&scenes, "levelup", true);
+        SkiSceneProcessPending(&scenes);
+        bool pausedByOverlay = SkiSceneIsWorldPaused(&scenes);
+
+        SkiSceneRequestPopOverlay(&scenes);
+        SkiSceneProcessPending(&scenes);
+        bool resumedAfterPop = !SkiSceneIsWorldPaused(&scenes);
+
+        printf("[Ski] Step 10 headless scene check: active=%s, pause_overlay=%s, resume=%s, cleaned_entities=%d\n",
+               SkiSceneGetActiveName(&scenes),
+               pausedByOverlay ? "OK" : "FAIL",
+               resumedAfterPop ? "OK" : "FAIL",
+               entities.active_count);
+        SkiSceneShutdown(&scenes);
         return 0;
     }
 
@@ -103,6 +131,12 @@ int main(int argc, char **argv) {
     SkiEnv env = SkiEnvInit(&shaders, defaultShader, false);
     SkiParticleSystem particles = SkiParticlesInit(&shaders, defaultShader, false);
     RenderTexture2D shadowMap = SkiShadersLoadShadowmap(cfg.shadow_resolution, cfg.shadow_resolution);
+    SkiSceneManager scenes = SkiSceneInit((SkiSceneCleanupTargets){
+    .entities  = &entities,
+    .assets    = &assets,
+    .terrain   = &terrain,
+    .particles = &particles
+});
 
     // Built-in fallback scene (Lua game runner attaches in Milestone 6)
     SkiNoGameScene noGame = SkiNoGameInit(&shaders, defaultShader, &env, &particles, false);
@@ -199,6 +233,7 @@ int main(int argc, char **argv) {
     SkiParticlesUnload(&particles);
     SkiEnvUnload(&env);
     SkiShadersUnloadShadowmap(shadowMap);
+    SkiSceneShutdown(&scenes);
     SkiEntitiesShutdown(&entities);
     SkiTerrainUnload(&terrain);
     SkiAssetsUnloadAll(&assets);
