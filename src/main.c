@@ -13,6 +13,97 @@
 #include "world/scene.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include "core/input.h"
+#include <math.h>
+
+static void DrawStickGauge(Vector2 center, float radius, float deadzone, Vector2 value, const char *label) {
+    DrawCircleV(center, radius, Fade(BLACK, 0.35f));
+    DrawCircleLines((int)center.x, (int)center.y, radius, Fade(LIGHTGRAY, 0.65f));
+    DrawCircleLines((int)center.x, (int)center.y, radius * deadzone, Fade(GOLD, 0.45f));
+
+    // Crosshair
+    DrawLine((int)(center.x - radius), (int)center.y, (int)(center.x + radius), (int)center.y, Fade(GRAY, 0.35f));
+    DrawLine((int)center.x, (int)(center.y - radius), (int)center.x, (int)(center.y + radius), Fade(GRAY, 0.35f));
+
+    // Live stick dot
+    Vector2 dot = {
+        center.x + value.x * (radius - 4.0f),
+        center.y + value.y * (radius - 4.0f)
+    };
+    bool active = (fabsf(value.x) > 0.01f || fabsf(value.y) > 0.01f);
+    DrawLineEx(center, dot, 2.0f, active ? SKYBLUE : DARKGRAY);
+    DrawCircleV(dot, 5.0f, active ? GREEN : LIGHTGRAY);
+
+    DrawText(label, (int)(center.x - radius), (int)(center.y + radius + 5), 12, LIGHTGRAY);
+    DrawText(TextFormat("%.2f, %.2f", value.x, value.y),
+             (int)(center.x - radius), (int)(center.y + radius + 19), 12, active ? RAYWHITE : GRAY);
+}
+
+static void DrawTriggerBar(int x, int y, int w, int h, float value, float threshold, const char *label) {
+    DrawText(label, x, y + 1, 13, LIGHTGRAY);
+    int barX = x + 28;
+    int barW = w - 72;
+
+    DrawRectangle(barX, y, barW, h, Fade(BLACK, 0.45f));
+    Color fill = (value >= threshold) ? LIME : SKYBLUE;
+    DrawRectangle(barX, y, (int)(barW * value), h, fill);
+
+    // Threshold tick mark
+    int tickX = barX + (int)(barW * threshold);
+    DrawLine(tickX, y - 1, tickX, y + h + 1, GOLD);
+    DrawRectangleLines(barX, y, barW, h, Fade(LIGHTGRAY, 0.5f));
+
+    DrawText(TextFormat("%.2f", value), barX + barW + 6, y + 1, 13, RAYWHITE);
+}
+
+static void DrawInputTestHUD(const SkiInput *in) {
+    const int x = 16;
+    const int y = 16;
+    const int w = 290;
+    const int h = 236;
+
+    DrawRectangleRounded((Rectangle){ (float)x, (float)y, (float)w, (float)h },
+                         0.08f, 6, Fade((Color){ 16, 20, 34, 255 }, 0.84f));
+    DrawRectangleRoundedLinesEx((Rectangle){ (float)x, (float)y, (float)w, (float)h },
+                                0.08f, 6, 1.5f, Fade(SKYBLUE, 0.55f));
+
+    // Header: connection & active device
+    DrawText(in->gamepad_connected ? "PAD: CONNECTED" : "PAD: NONE",
+             x + 12, y + 10, 14, in->gamepad_connected ? LIME : ORANGE);
+
+    const char *dev = SkiInputGetActiveDeviceName(in);
+    DrawText(TextFormat("ACTIVE: %s", dev),
+             x + 148, y + 10, 13,
+             (in->active_device == SKI_INPUT_DEVICE_GAMEPAD) ? SKYBLUE : GOLD);
+
+    if (in->gamepad_connected) {
+        DrawText(TextFormat("%.34s", in->gamepad_name), x + 12, y + 28, 12, GRAY);
+    } else {
+        DrawText("Connect controller or test WASD/Mouse", x + 12, y + 28, 12, GRAY);
+    }
+
+    // Stick gauges
+    DrawStickGauge((Vector2){ (float)(x + 74),  (float)(y + 84) }, 34.0f, in->stick_deadzone, in->move_stick, "MOVE (L/WASD)");
+    DrawStickGauge((Vector2){ (float)(x + 214), (float)(y + 84) }, 34.0f, in->stick_deadzone, in->aim_stick,  "AIM (R-STICK)");
+
+    // Analog triggers
+    DrawTriggerBar(x + 12, y + 158, w - 24, 14, in->left_trigger,  in->trigger_threshold, "LT");
+    DrawTriggerBar(x + 12, y + 178, w - 24, 14, in->right_trigger, in->trigger_threshold, "RT");
+
+    // Semantic action pills
+    const char *acts[5] = { "fire", "alt_fire", "dash", "confirm", "pause" };
+    const char *tags[5] = { "FIRE", "ALT",      "DASH", "OK",      "PAUSE" };
+    int px = x + 12;
+    int py = y + 202;
+    for (int i = 0; i < 5; i++) {
+        bool down = SkiInputIsActionDown(in, acts[i]);
+        int pw = 50;
+        DrawRectangleRounded((Rectangle){ (float)px, (float)py, (float)pw, 22.0f },
+                             0.25f, 4, down ? LIME : Fade(DARKGRAY, 0.65f));
+        DrawText(tags[i], px + 6, py + 5, 11, down ? BLACK : LIGHTGRAY);
+        px += pw + 4;
+    }
+}
 
 int main(int argc, char **argv) {
     srand(42);
@@ -82,11 +173,11 @@ int main(int argc, char **argv) {
         SkiEntitiesShutdown(&entities);
 
         SkiSceneManager scenes = SkiSceneInit((SkiSceneCleanupTargets){
-    .entities  = &entities,
-    .assets    = &assets,
-    .terrain   = &terrain,
-    .particles = NULL
-});
+        .entities  = &entities,
+        .assets    = &assets,
+        .terrain   = &terrain,
+        .particles = NULL
+        });
         SkiSceneRegister(&scenes, "survivor", "scenes/survivor.lua");
         SkiSceneRegister(&scenes, "levelup",  "scenes/levelup.lua");
 
@@ -107,12 +198,23 @@ int main(int argc, char **argv) {
                resumedAfterPop ? "OK" : "FAIL",
                entities.active_count);
         SkiSceneShutdown(&scenes);
+
+        SkiInput input = SkiInputInit(true);
+        bool bindOk = SkiInputBindByName(&input, "level_up_reroll", "pad_y")
+                   && SkiInputBindByName(&input, "level_up_reroll", "key_r");
+        SkiInputUpdate(&input, 1.0f / 60.0f);
+        printf("[Ski] Step 11 headless input check: actions=%d, custom_bind=%s, device=%s\n",
+               input.action_count, bindOk ? "OK" : "FAIL", SkiInputGetActiveDeviceName(&input));
+
         return 0;
     }
 
     SetConfigFlags(SkiConfigBuildWindowFlags(&cfg));
     InitWindow(cfg.window_width, cfg.window_height, cfg.title);
     if (cfg.target_fps > 0) SetTargetFPS(cfg.target_fps);
+
+    // Input Initilizing
+    SkiInput input = SkiInputInit(false);
 
     // Grab raylib's built-in default shader safely for restore-before-unload cleanup
     Material tmpMat = LoadMaterialDefault();
@@ -145,10 +247,17 @@ int main(int argc, char **argv) {
     char statusMsg[96] = { 0 };
     float statusTimer  = 0.0f;
 
+    bool showInputTest = true;
+
     while (!WindowShouldClose()) {
         float dt = GetFrameTime();
         if (dt > 0.1f) dt = 0.1f;
         if (statusTimer > 0.0f) statusTimer -= dt;
+
+        // Input catching
+        SkiInputUpdate(&input, dt);
+
+        if (IsKeyPressed(KEY_F2)) showInputTest = !showInputTest;
 
         // Global Engine Hotkeys
         if (IsKeyPressed(KEY_F5)) {
@@ -191,7 +300,7 @@ int main(int argc, char **argv) {
         // PASS 2: Sky dome + toon scene + ink outlines + particles + HUD
         // ---------------------------------------------------------------------
         Camera3D renderCam = SkiNoGameGetRenderCamera(&noGame, &particles);
-
+        SkiInputUpdateWorldRay(&input, renderCam, &terrain, 0.0f);
         BeginDrawing();
             ClearBackground(SkiEnvGetClearColor(&env));
             SkiEnvPushUniforms(&env, &shaders, renderCam.position, lightVP);
@@ -208,6 +317,9 @@ int main(int argc, char **argv) {
             SkiShadersUnbindExtraTextures();
             SkiParticlesDrawSpeedLines2D(&particles, &env, GetScreenWidth(), GetScreenHeight());
             SkiNoGameDrawHUD(&noGame, &paths, &env, &particles);
+            if (showInputTest) {
+                DrawInputTestHUD(&input);
+            }
 
             if (captureScreenshot) {
                 char filename[64];

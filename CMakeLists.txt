@@ -163,6 +163,7 @@ set(SKI_SOURCES
         src/main.c
         src/core/paths.c
         src/core/config.c
+        src/core/input.c
         src/render/shaders.c
         src/render/env.c
         src/render/particles.c
