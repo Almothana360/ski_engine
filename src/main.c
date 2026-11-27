@@ -28,6 +28,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "script/lua_world.h"
+
 static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
     setvbuf(stdout, NULL, _IONBF, 0);
     bool all_ok = true;
@@ -494,6 +496,62 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
            step21_time_ok ? "OK" : "FAIL");
 
     // -------------------------------------------------------------------------
+    // Step 22: Lua World Bindings (assets, entity, terrain, camera)
+    // -------------------------------------------------------------------------
+    bool worldBindOk = SkiLuaBindWorld(&luaVM);
+    bool step22_lua_ok = SkiLuaDoString(&luaVM,
+        "-- Assets\n"
+        "local m1 = engine.assets.load_primitive('sphere', { radius = 1.0, rings = 12, slices = 12 })\n"
+        "local m2 = engine.assets.load_primitive('sphere', { radius = 1.0, rings = 12, slices = 12 })\n"
+        "assert(m1 ~= nil and m1 == m2)\n"
+        "assert(engine.assets.is_valid(m1) and engine.assets.get_type(m1) == 'model')\n"
+        "-- Entities\n"
+        "local beforeCount = engine.entity.count()\n"
+        "local hero = engine.entity.spawn({\n"
+        "    model = m1,\n"
+        "    position = { 4, 1, -2 },\n"
+        "    scale = 1.5,\n"
+        "    tint = 'gold',\n"
+        "    tag = 77\n"
+        "})\n"
+        "assert(hero ~= nil and engine.entity.is_valid(hero))\n"
+        "assert(engine.entity.count() == beforeCount + 1)\n"
+        "engine.entity.set_position(hero, 6, 2, -5)\n"
+        "local px, py, pz = engine.entity.get_position(hero)\n"
+        "assert(px == 6 and py == 2 and pz == -5)\n"
+        "local sx, sy, sz = engine.entity.get_scale(hero)\n"
+        "assert(math.abs(sx - 1.5) < 0.001 and math.abs(sz - 1.5) < 0.001)\n"
+        "local found = engine.entity.find_by_tag(77)\n"
+        "assert(#found == 1 and found[1] == hero)\n"
+        "-- Terrain (hills + auto Jolt sync + height/raycast)\n"
+        "assert(engine.terrain.create_hills(32, 100, 6, 100, 0, 'green', true))\n"
+        "assert(engine.terrain.is_loaded() and engine.terrain.is_inside(10, 10))\n"
+        "local hy = engine.terrain.get_height(10, 10)\n"
+        "local hit, hx, hhy, hz, nx, ny, nz = engine.terrain.raycast(10, 25, 10, 0, -1, 0, 50)\n"
+        "assert(hit and math.abs(hhy - hy) < 0.05 and ny > 0.5)\n"
+        "-- Camera\n"
+        "engine.camera.set_mode('topdown')\n"
+        "engine.camera.set_topdown({ distance = 22, pitch_deg = 55 })\n"
+        "engine.camera.follow_entity(hero, true)\n"
+        "engine.camera.add_shake(0.5)\n"
+        "local rx, rz, fx, fz = engine.camera.planar_basis()\n"
+        "assert(math.abs(rx*rx + rz*rz - 1.0) < 0.01)\n"
+        "-- Cleanup spawned test handle\n"
+        "engine.camera.clear_follow()\n"
+        "assert(engine.entity.destroy(hero))\n"
+        "assert(engine.entity.is_valid(hero) == false)\n"
+        "engine.assets.unload_scope('scene')\n"
+        "assert(engine.assets.is_valid(m1) == false)\n",
+        "step22_world_test");
+
+    SkiEntitiesFlushDestroy(&entities);
+    bool step22_ok = worldBindOk && step22_lua_ok && !SkiLuaHasError(&luaVM);
+    all_ok &= step22_ok;
+    printf("[Ski] Step 22 headless Lua world:     bind=%s, modules=%s\n",
+           worldBindOk ? "OK" : "FAIL",
+           step22_lua_ok ? "OK" : "FAIL");
+
+    // -------------------------------------------------------------------------
     // Clean Reverse-Order Teardown
     // -------------------------------------------------------------------------
     SkiLuaShutdown(&luaVM);
@@ -608,6 +666,7 @@ int main(int argc, char **argv) {
     SkiLuaVM luaVM = SkiLuaInit(engineCtx);
     SkiLuaBindScene(&luaVM);
     SkiLuaBindCore(&luaVM);
+    SkiLuaBindWorld(&luaVM);
     SkiLuaSceneAttach(&luaVM, &scenes);
 
     // Built-in fallback scene (used until a game's entry script activates a scene)
