@@ -1,28 +1,32 @@
 #include "raylib.h"
 #include "raymath.h"
 #include "rlgl.h"
+
 #include "core/paths.h"
 #include "core/config.h"
+#include "core/input.h"
+#include "core/storage.h"
+#include "core/debug_ui.h"
+#include "audio/audio.h"
 #include "render/shaders.h"
 #include "render/env.h"
 #include "render/particles.h"
 #include "render/assets.h"
 #include "render/terrain.h"
-#include "scenes/no_game.h"
+#include "render/camera_ctrl.h"
+#include "ui/ui.h"
 #include "world/entity.h"
 #include "world/scene.h"
-#include "render/camera_ctrl.h"
+#include "scenes/no_game.h"
+#include "physics/physics.h"
+#include "script/lua_vm.h"
+#include "script/lua_scene.h"
+#include "script/lua_core.h"
+
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "core/input.h"
-#include <math.h>
 #include <string.h>
-#include <audio/audio.h>
-#include "core/storage.h"
-#include "physics/physics.h"
-#include "core/debug_ui.h"
-#include "ui/ui.h"
-#include "script/lua_vm.h"
 
 static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -366,6 +370,130 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
            resetOk ? "OK" : "FAIL");
 
     // -------------------------------------------------------------------------
+    // Step 20: Lua Scene Lifecycle & engine.scene.* Bindings
+    // -------------------------------------------------------------------------
+    SkiLuaBindScene(&luaVM);
+    SkiLuaSceneAttach(&luaVM, &scenes);
+
+    bool step20_script_ok = SkiLuaDoString(&luaVM,
+        "S20 = { enters = 0, exits = 0, updates = 0, fixed = 0, ui = 0, ovl_updates = 0, wave = 0 }\n"
+        "assert(engine.scene.register('s20_play', {\n"
+        "    on_enter = function(self, params)\n"
+        "        S20.enters = S20.enters + 1\n"
+        "        if params and params.wave then S20.wave = params.wave end\n"
+        "    end,\n"
+        "    on_update = function(self, dt) S20.updates = S20.updates + 1 end,\n"
+        "    on_fixed_update = function(self, fdt) S20.fixed = S20.fixed + 1 end,\n"
+        "    on_draw_ui = function(self) S20.ui = S20.ui + 1 end,\n"
+        "    on_exit = function(self) S20.exits = S20.exits + 1 end,\n"
+        "}))\n"
+        "assert(engine.scene.register('s20_pause', {\n"
+        "    on_update = function(self, dt) S20.ovl_updates = S20.ovl_updates + 1 end,\n"
+        "    on_draw_ui = function(self) S20.ui = S20.ui + 1 end,\n"
+        "}))\n"
+        "assert(engine.scene.load('s20_play', { wave = 7 }))\n",
+        "step20_setup");
+
+    // Fake Frame 1: enter s20_play and tick once
+    SkiSceneProcessPending(&scenes);
+    SkiSceneFixedUpdate(&scenes, 1.0f / 60.0f);
+    SkiSceneUpdate(&scenes, 1.0f / 60.0f);
+    SkiSceneDrawUI(&scenes);
+
+    // Fake Frame 2: push pausing overlay and tick once
+    SkiLuaDoString(&luaVM, "assert(engine.scene.push_overlay('s20_pause', true))", "step20_push");
+    SkiSceneProcessPending(&scenes);
+    SkiSceneFixedUpdate(&scenes, 1.0f / 60.0f);
+    SkiSceneUpdate(&scenes, 1.0f / 60.0f);
+    SkiSceneDrawUI(&scenes);
+
+    // Fake Frame 3: verify paused state, pop overlay, and reload s20_play
+    SkiLuaDoString(&luaVM,
+        "assert(engine.scene.is_paused() == true)\n"
+        "assert(engine.scene.overlay_count() == 1)\n"
+        "assert(engine.scene.pop_overlay())\n"
+        "assert(engine.scene.reload())\n",
+        "step20_pop_reload");
+    SkiSceneProcessPending(&scenes);
+
+    bool step20_verify_ok = SkiLuaDoString(&luaVM,
+        "assert(S20.wave == 7)\n"
+        "assert(S20.enters == 2)\n"
+        "assert(S20.exits == 1)\n"
+        "assert(S20.updates == 1)\n"
+        "assert(S20.fixed == 1)\n"
+        "assert(S20.ovl_updates == 1)\n"
+        "assert(S20.ui == 3)\n"
+        "assert(engine.scene.current() == 's20_play')\n"
+        "assert(engine.scene.is_paused() == false)\n",
+        "step20_assert");
+
+    // Detach hooks before teardown so shutdown doesn't call into a closed Lua VM
+    SkiLuaSceneAttach(NULL, &scenes);
+
+    bool step20_ok = step20_script_ok && step20_verify_ok && !SkiLuaHasError(&luaVM);
+    all_ok &= step20_ok;
+    printf("[Ski] Step 20 headless Lua scene:     hooks=%s, pause_overlay=%s, reload=%s\n",
+           step20_script_ok ? "OK" : "FAIL",
+           step20_verify_ok ? "OK" : "FAIL",
+           !SkiLuaHasError(&luaVM) ? "OK" : "FAIL");
+
+    // -------------------------------------------------------------------------
+    // Step 21: Lua Core Bindings (input, audio, storage JSON, time)
+    // -------------------------------------------------------------------------
+    bool coreBindOk = SkiLuaBindCore(&luaVM);
+    SkiLuaTimeTick(&luaVM, 1.0f / 60.0f, 1.0f / 60.0f);
+
+    bool step21_lua_ok = SkiLuaDoString(&luaVM,
+        "-- Input\n"
+        "assert(engine.input.bind('s21_special', 'key_q'))\n"
+        "assert(engine.input.is_down('s21_special') == false)\n"
+        "local mx, my = engine.input.move()\n"
+        "assert(mx == 0 and my == 0)\n"
+        "assert(engine.input.is_gamepad_connected() == false)\n"
+        "engine.input.clear_action('s21_special')\n"
+        "-- Audio\n"
+        "assert(engine.audio.is_ready() == false)\n"
+        "engine.audio.set_master_volume(0.65)\n"
+        "engine.audio.set_sfx_volume(0.50)\n"
+        "assert(math.abs(engine.audio.get_master_volume() - 0.65) < 0.001)\n"
+        "assert(math.abs(engine.audio.get_sfx_volume() - 0.50) < 0.001)\n"
+        "assert(engine.audio.is_valid(nil) == false)\n"
+        "engine.audio.stop_all_loops()\n"
+        "-- Storage (sandbox + recursive JSON)\n"
+        "assert(engine.storage.save_text('../lua_escape.txt', 'no') == false)\n"
+        "assert(engine.storage.save_json('_selftest/lua_s21.json', {\n"
+        "    level = 9,\n"
+        "    hero = 'knight',\n"
+        "    unlocked = true,\n"
+        "    items = { 'sword', 'shield', 'potion' },\n"
+        "    stats = { hp = 120, crit = 0.25 }\n"
+        "}))\n"
+        "assert(engine.storage.exists('_selftest/lua_s21.json') == true)\n"
+        "local d = engine.storage.load_json('_selftest/lua_s21.json')\n"
+        "assert(d.level == 9 and d.hero == 'knight' and d.unlocked == true)\n"
+        "assert(#d.items == 3 and d.items[2] == 'shield')\n"
+        "assert(d.stats.hp == 120 and math.abs(d.stats.crit - 0.25) < 0.001)\n"
+        "assert(engine.storage.delete('_selftest/lua_s21.json') == true)\n"
+        "-- Time\n"
+        "assert(engine.time.frame() == 1)\n"
+        "assert(engine.time.now() >= 0)\n"
+        "engine.time.set_scale(0.5)\n"
+        "assert(math.abs(engine.time.get_scale() - 0.5) < 0.001)\n",
+        "step21_core_test");
+
+    float scaledDt = SkiLuaTimeTick(&luaVM, 1.0f / 60.0f, 1.0f / 60.0f);
+    bool step21_time_ok = (fabsf(scaledDt - (0.5f / 60.0f)) < 0.0001f)
+                       && SkiLuaDoString(&luaVM, "assert(engine.time.frame() == 2)", "step21_time_frame");
+
+    bool step21_ok = coreBindOk && step21_lua_ok && step21_time_ok && !SkiLuaHasError(&luaVM);
+    all_ok &= step21_ok;
+    printf("[Ski] Step 21 headless Lua core:      bind=%s, modules=%s, time_scale=%s\n",
+           coreBindOk ? "OK" : "FAIL",
+           step21_lua_ok ? "OK" : "FAIL",
+           step21_time_ok ? "OK" : "FAIL");
+
+    // -------------------------------------------------------------------------
     // Clean Reverse-Order Teardown
     // -------------------------------------------------------------------------
     SkiLuaShutdown(&luaVM);
@@ -401,22 +529,22 @@ int main(int argc, char **argv) {
     if (cfg.headless) {
         return RunHeadlessSelfTests(&cfg, &paths);
     }
+
     SetConfigFlags(SkiConfigBuildWindowFlags(&cfg));
     InitWindow(cfg.window_width, cfg.window_height, cfg.title);
     if (cfg.target_fps > 0) SetTargetFPS(cfg.target_fps);
 
-    // Input Initilizing
+    // Core non-GPU subsystems
     SkiInput input = SkiInputInit(false);
-
     SkiCameraCtrl camera = SkiCameraInit(false);
-
     SkiAudio audio = SkiAudioInit(&paths, false);
+
     SkiSoundId shutterSfx = SKI_INVALID_SOUND;
     char shutterProbe[SKI_PATH_MAX];
     if ((SkiPathsResolveGame(&paths, "assets/audio/shutter.wav", shutterProbe, sizeof(shutterProbe)) && FileExists(shutterProbe)) ||
         (SkiPathsResolveEngine(&paths, "assets/audio/shutter.wav", shutterProbe, sizeof(shutterProbe)) && FileExists(shutterProbe))) {
         shutterSfx = SkiAudioLoadSound(&audio, "assets/audio/shutter.wav", SKI_AUDIO_SCOPE_PERSISTENT);
-        }
+    }
 
     SkiStorage storage = SkiStorageInit(&paths);
 
@@ -429,8 +557,11 @@ int main(int argc, char **argv) {
     if (!SkiShadersReload(&shaders, &paths, defaultShader)) {
         TraceLog(LOG_ERROR, "SKI: Failed to load core shaders from shaders/ directory");
         CloseWindow();
+        SkiAudioShutdown(&audio);
         return 1;
     }
+
+    // World, rendering, physics, and UI subsystems
     SkiAssetCache assets = SkiAssetsInit(&paths, &shaders, defaultShader, false);
     SkiTerrain terrain = SkiTerrainInit(&paths, &shaders, defaultShader, false);
     SkiEntityPool entities = SkiEntitiesInit(false);
@@ -441,18 +572,20 @@ int main(int argc, char **argv) {
     SkiParticleSfxBank defaultSfx = { 0 }; // Populated by games via engine.assets/engine.audio
     SkiParticlesBindAudio(&particles, &audio, defaultSfx);
     RenderTexture2D shadowMap = SkiShadersLoadShadowmap(cfg.shadow_resolution, cfg.shadow_resolution);
+
     SkiSceneManager scenes = SkiSceneInit((SkiSceneCleanupTargets){
-    .entities  = &entities,
-    .assets    = &assets,
-    .terrain   = &terrain,
-    .particles = &particles,
-    .clear_physics = SkiPhysicsClearScene,
-    .physics_user = physics
+        .entities      = &entities,
+        .assets        = &assets,
+        .terrain       = &terrain,
+        .particles     = &particles,
+        .clear_physics = SkiPhysicsClearScene,
+        .physics_user  = physics
     });
 
     SkiDebugUI debugUI = SkiDebugInit(false);
-
     SkiUI ui = SkiUIInit(720.0f, false);
+
+    // Lua 5.4 VM + Step 20-21 bindings + Scene lifecycle hooks
     SkiEngineContext engineCtx = {
         .headless  = false,
         .paths     = &paths,
@@ -473,31 +606,38 @@ int main(int argc, char **argv) {
         .debug_ui  = &debugUI
     };
     SkiLuaVM luaVM = SkiLuaInit(engineCtx);
+    SkiLuaBindScene(&luaVM);
+    SkiLuaBindCore(&luaVM);
+    SkiLuaSceneAttach(&luaVM, &scenes);
 
-    // Built-in fallback scene (Lua game runner attaches in Milestone 6)
+    // Built-in fallback scene (used until a game's entry script activates a scene)
     SkiNoGameScene noGame = SkiNoGameInit(&shaders, defaultShader, &env, &particles, false);
 
+    const float fixedDt = 1.0f / 60.0f;
+    float fixedAccum    = 0.0f;
     int screenshotIndex = 1;
-    char statusMsg[96] = { 0 };
-    float statusTimer  = 0.0f;
+    char statusMsg[96]  = { 0 };
+    float statusTimer   = 0.0f;
 
-    while (!WindowShouldClose()) {
+    while (!WindowShouldClose() && !SkiSceneShouldQuit(&scenes)) {
         float dt = GetFrameTime();
         if (dt > 0.1f) dt = 0.1f;
         if (statusTimer > 0.0f) statusTimer -= dt;
 
-        // Input catching
-        SkiInputUpdate(&input, dt);
+        // 1. Advance Lua time (scaled gameplay dt vs raw UI/input dt)
+        float gameDt = SkiLuaTimeTick(&luaVM, dt, fixedDt);
 
+        // 2. Unscaled input & debug overlay updates
+        SkiInputUpdate(&input, dt);
         SkiDebugUpdate(&debugUI, dt);
 
-        // Global Engine Hotkeys
+        // 3. Global engine hotkeys
         if (IsKeyPressed(KEY_F5)) {
             if (SkiShadersReload(&shaders, &paths, defaultShader)) {
                 SkiEnvBindShaders(&env, &shaders);
                 SkiParticlesBindShaders(&particles, &shaders);
                 SkiNoGameBindShaders(&noGame, &shaders);
-                SkiAssetsBindShaders(&assets, &shaders); // runs after new shader IDs are created
+                SkiAssetsBindShaders(&assets, &shaders);
                 SkiTerrainBindShaders(&terrain, &shaders);
                 snprintf(statusMsg, sizeof(statusMsg), "Shaders hot-reloaded!");
             } else {
@@ -507,6 +647,21 @@ int main(int argc, char **argv) {
         }
         bool captureScreenshot = IsKeyPressed(KEY_F1);
 
+        // 4. Deferred scene transitions & fixed-timestep physics/Lua loop
+        SkiSceneProcessPending(&scenes);
+        if (!SkiSceneIsWorldPaused(&scenes)) {
+            fixedAccum += gameDt;
+            while (fixedAccum >= fixedDt) {
+                SkiSceneFixedUpdate(&scenes, fixedDt);
+                SkiPhysicsStep(physics, &entities, fixedDt);
+                SkiPhysicsClearEvents(physics);
+                fixedAccum -= fixedDt;
+            }
+        }
+        SkiSceneUpdate(&scenes, gameDt);
+        SkiEntitiesFlushDestroy(&entities);
+
+        // 5. Fallback No-Game scene update
         SkiNoGameUpdate(&noGame, &env, &particles, dt);
 
         // ---------------------------------------------------------------------
@@ -536,7 +691,6 @@ int main(int argc, char **argv) {
         SkiAudioSetListener(&audio, renderCam);
         SkiAudioUpdate(&audio, dt);
 
-        // debug view
         SkiDebugContext dbgCtx = {
             .input      = &input,
             .camera     = &camera,
@@ -564,13 +718,14 @@ int main(int argc, char **argv) {
                 SkiDebugDraw3D(&debugUI, &dbgCtx);
             EndMode3D();
 
-
             SkiShadersUnbindExtraTextures();
             SkiParticlesDrawSpeedLines2D(&particles, &env, GetScreenWidth(), GetScreenHeight());
             SkiNoGameDrawHUD(&noGame, &paths, &env, &particles);
+
             SkiUIBeginFrame(&ui, &input, dt);
             SkiSceneDrawUI(&scenes);
             SkiUIEndFrame(&ui);
+
             SkiDebugDraw2D(&debugUI, &dbgCtx);
 
             if (captureScreenshot) {
@@ -597,13 +752,16 @@ int main(int argc, char **argv) {
         EndDrawing();
     }
 
+    // Reverse-order shutdown: detach hooks before closing Lua VM and entity callbacks before Jolt
     SkiNoGameUnload(&noGame);
     SkiParticlesUnload(&particles);
     SkiEnvUnload(&env);
     SkiShadersUnloadShadowmap(shadowMap);
+    SkiLuaSceneAttach(NULL, &scenes);
     SkiLuaShutdown(&luaVM);
     SkiDebugShutdown(&debugUI);
     SkiSceneShutdown(&scenes);
+    SkiEntitiesSetDestroyCallback(&entities, NULL, NULL);
     SkiEntitiesShutdown(&entities);
     SkiPhysicsDestroy(physics);
     SkiTerrainUnload(&terrain);
