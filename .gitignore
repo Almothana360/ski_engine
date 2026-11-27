@@ -1,2 +1,6 @@
 .idea
 cmake-build-debug
+dist
+cmake-build-shipping
+
+/games/ski_survivors/saves/profile.json

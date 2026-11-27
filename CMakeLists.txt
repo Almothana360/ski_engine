@@ -19,8 +19,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Static linking keeps ski.exe self-contained
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 
-# Optional networking toggle (enabled later in Step 29)
-option(SKI_ENABLE_NET "Fetch and link ENet for online multiplayer" OFF)
+# Build & shipping toggles
+option(SKI_ENABLE_NET   "Fetch and link ENet for online multiplayer" OFF)
+option(SKI_SHIPPING     "Shipping build: disables dev hot-reload watcher and debug hotkeys" OFF)
+option(SKI_HIDE_CONSOLE "Windows: hide the console window on launch (GUI subsystem)" OFF)
+option(SKI_STATIC_MINGW "MinGW: statically link libgcc, libstdc++, and winpthread (zero DLLs)" ON)
 
 include(FetchContent)
 
@@ -95,21 +98,21 @@ endif()
 # -----------------------------------------------------------------------------
 # 3. Jolt Physics v5.5.0 (CMake project lives in Build/)
 # -----------------------------------------------------------------------------
-set(TARGET_UNIT_TESTS                 OFF CACHE BOOL "" FORCE)
-set(TARGET_HELLO_WORLD                OFF CACHE BOOL "" FORCE)
-set(TARGET_PERFORMANCE_TEST           OFF CACHE BOOL "" FORCE)
-set(TARGET_SAMPLES                    OFF CACHE BOOL "" FORCE)
-set(TARGET_VIEWER                     OFF CACHE BOOL "" FORCE)
-set(USE_STATIC_MSVC_RUNTIME_LIBRARY   OFF CACHE BOOL "" FORCE)
-set(OVERRIDE_CXX_FLAGS                OFF CACHE BOOL "" FORCE)
-set(INTERPROCEDURAL_OPTIMIZATION      OFF CACHE BOOL "" FORCE)
-set(CPP_EXCEPTIONS_ENABLED            OFF CACHE BOOL "" FORCE)
-set(CPP_RTTI_ENABLED                  OFF CACHE BOOL "" FORCE)
-set(FLOATING_POINT_EXCEPTIONS_ENABLED OFF CACHE BOOL "" FORCE)
+set(TARGET_UNIT_TESTS                   OFF CACHE BOOL "" FORCE)
+set(TARGET_HELLO_WORLD                  OFF CACHE BOOL "" FORCE)
+set(TARGET_PERFORMANCE_TEST             OFF CACHE BOOL "" FORCE)
+set(TARGET_SAMPLES                      OFF CACHE BOOL "" FORCE)
+set(TARGET_VIEWER                       OFF CACHE BOOL "" FORCE)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY     OFF CACHE BOOL "" FORCE)
+set(OVERRIDE_CXX_FLAGS                  OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION        OFF CACHE BOOL "" FORCE)
+set(CPP_EXCEPTIONS_ENABLED              OFF CACHE BOOL "" FORCE)
+set(CPP_RTTI_ENABLED                    OFF CACHE BOOL "" FORCE)
+set(FLOATING_POINT_EXCEPTIONS_ENABLED   OFF CACHE BOOL "" FORCE)
 set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
-set(PROFILER_IN_DEBUG_AND_RELEASE     OFF CACHE BOOL "" FORCE)
-set(OBJECT_STREAM                     OFF CACHE BOOL "" FORCE)
-set(CROSS_PLATFORM_DETERMINISTIC      ON  CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE       OFF CACHE BOOL "" FORCE)
+set(OBJECT_STREAM                       OFF CACHE BOOL "" FORCE)
+set(CROSS_PLATFORM_DETERMINISTIC        ON  CACHE BOOL "" FORCE)
 
 FetchContent_Declare(
         JoltPhysics
@@ -120,9 +123,6 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JoltPhysics)
 
-# -----------------------------------------------------------------------------
-# 4. cJSON v1.7.19
-# -----------------------------------------------------------------------------
 # -----------------------------------------------------------------------------
 # 4. cJSON v1.7.19
 # -----------------------------------------------------------------------------
@@ -199,16 +199,49 @@ target_link_libraries(ski PRIVATE
         cjson
 )
 
+# Shipping build flag (disables background .lua polling and F3/F4/F5/F6/F7 dev keys)
+if(SKI_SHIPPING)
+    target_compile_definitions(ski PRIVATE SKI_SHIPPING_BUILD=1)
+endif()
+
+# Release symbol stripping on GCC / MinGW / Clang
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_link_options(ski PRIVATE $<$<CONFIG:Release>:-s>)
+endif()
+
+# Hide Windows console window when shipping a GUI game
+if(WIN32 AND SKI_HIDE_CONSOLE)
+    set_target_properties(ski PROPERTIES WIN32_EXECUTABLE TRUE)
+    if(MSVC)
+        target_link_options(ski PRIVATE /ENTRY:mainCRTStartup)
+    endif()
+endif()
+
+# Self-contained MinGW runtime:
+# Statically embeds libgcc + libstdc++ and bundles CLion's matching libwinpthread-1.dll
 if(MINGW)
     get_filename_component(MINGW_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
-    add_custom_command(TARGET ski POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${MINGW_BIN_DIR}/libgcc_s_seh-1.dll"
-            "${MINGW_BIN_DIR}/libstdc++-6.dll"
-            "${MINGW_BIN_DIR}/libwinpthread-1.dll"
-            "$<TARGET_FILE_DIR:ski>"
-            COMMENT "Copying MinGW runtime DLLs next to ski.exe"
-    )
+    if(SKI_STATIC_MINGW)
+        target_link_options(ski PRIVATE
+                -static-libgcc
+                -static-libstdc++
+        )
+        add_custom_command(TARGET ski POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${MINGW_BIN_DIR}/libwinpthread-1.dll"
+                "$<TARGET_FILE_DIR:ski>"
+                COMMENT "Copying matching libwinpthread-1.dll next to ski.exe"
+        )
+    else()
+        add_custom_command(TARGET ski POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${MINGW_BIN_DIR}/libgcc_s_seh-1.dll"
+                "${MINGW_BIN_DIR}/libstdc++-6.dll"
+                "${MINGW_BIN_DIR}/libwinpthread-1.dll"
+                "$<TARGET_FILE_DIR:ski>"
+                COMMENT "Copying MinGW runtime DLLs next to ski.exe"
+        )
+    endif()
 endif()
 
 if(SKI_ENABLE_NET)

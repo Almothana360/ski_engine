@@ -1,0 +1,1 @@
+.\scripts\package_game.ps1 -GameDir games/ski_survivors -Name SkiSurvivors

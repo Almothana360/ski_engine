@@ -143,20 +143,27 @@ void SkiPathsInit(SkiPaths *paths, const char *game_arg) {
         return;
     }
 
-    // 3. Zero-argument shipping fallback: check <engine_root>/main.lua, then <engine_root>/game/main.lua
-    char probe[SKI_PATH_MAX];
-    if (JoinPath(paths->engine_root, "main.lua", probe, sizeof(probe)) && FileExists(probe)) {
+    // 3. Zero-argument shipping fallback:
+    //    Checks <engine_root>/{main.lua|conf.lua}, then <engine_root>/game/{main.lua|conf.lua}
+    char probe_main[SKI_PATH_MAX];
+    char probe_conf[SKI_PATH_MAX];
+    bool root_has_main = JoinPath(paths->engine_root, "main.lua", probe_main, sizeof(probe_main)) && FileExists(probe_main);
+    bool root_has_conf = JoinPath(paths->engine_root, "conf.lua", probe_conf, sizeof(probe_conf)) && FileExists(probe_conf);
+    if (root_has_main || root_has_conf) {
         snprintf(paths->game_root, sizeof(paths->game_root), "%s", paths->engine_root);
         ValidateGameFolder(paths);
         return;
     }
 
     char sibling_game[SKI_PATH_MAX];
-    if (JoinPath(paths->engine_root, "game", sibling_game, sizeof(sibling_game)) &&
-        JoinPath(sibling_game, "main.lua", probe, sizeof(probe)) && FileExists(probe)) {
-        snprintf(paths->game_root, sizeof(paths->game_root), "%s", sibling_game);
-        ValidateGameFolder(paths);
-        return;
+    if (JoinPath(paths->engine_root, "game", sibling_game, sizeof(sibling_game)) && DirectoryExists(sibling_game)) {
+        bool sub_has_main = JoinPath(sibling_game, "main.lua", probe_main, sizeof(probe_main)) && FileExists(probe_main);
+        bool sub_has_conf = JoinPath(sibling_game, "conf.lua", probe_conf, sizeof(probe_conf)) && FileExists(probe_conf);
+        if (sub_has_main || sub_has_conf) {
+            snprintf(paths->game_root, sizeof(paths->game_root), "%s", sibling_game);
+            ValidateGameFolder(paths);
+            return;
+        }
     }
 
     snprintf(paths->status_reason, sizeof(paths->status_reason), "No game folder provided");

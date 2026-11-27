@@ -952,9 +952,10 @@ int main(int argc, char **argv) {
         // 1. Advance Lua time & unscaled engine inputs
         float gameDt = SkiLuaTimeTick(&luaVM, dt, fixedDt);
         SkiInputUpdate(&input, dt);
+        
+#ifndef SKI_SHIPPING_BUILD
         SkiDebugUpdate(&debugUI, dt);
 
-        // 2. Global engine hotkeys (F1 screenshot, F5 shaders, F6/F7 Lua hot-reload)
         if (IsKeyPressed(KEY_F5)) {
             if (SkiShadersReload(&shaders, &paths, defaultShader)) {
                 SkiEnvBindShaders(&env, &shaders);
@@ -968,6 +969,7 @@ int main(int argc, char **argv) {
             }
             statusTimer = 2.5f;
         }
+#endif
         bool captureScreenshot = IsKeyPressed(KEY_F1);
 
         if (SkiGameRunnerUpdate(&runner, &luaVM, dt)) {

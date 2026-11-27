@@ -1,0 +1,46 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "debug",
+      "displayName": "Debug (Dev + Hot-Reload)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "SKI_SHIPPING": "OFF",
+        "SKI_HIDE_CONSOLE": "OFF",
+        "SKI_STATIC_MINGW": "ON"
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "Release (Optimized + Console)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SKI_SHIPPING": "OFF",
+        "SKI_HIDE_CONSOLE": "OFF",
+        "SKI_STATIC_MINGW": "ON"
+      }
+    },
+    {
+      "name": "shipping",
+      "displayName": "Shipping (Release + No Console + Portable)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-shipping",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SKI_SHIPPING": "ON",
+        "SKI_HIDE_CONSOLE": "ON",
+        "SKI_STATIC_MINGW": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "debug",    "configurePreset": "debug" },
+    { "name": "release",  "configurePreset": "release" },
+    { "name": "shipping", "configurePreset": "shipping" }
+  ]
+}

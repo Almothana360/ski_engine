@@ -124,7 +124,11 @@ static void ResetGameSubsystemsForReload(SkiEngineContext *ctx) {
 SkiGameRunner SkiGameRunnerInit(bool headless) {
     SkiGameRunner r = { 0 };
     r.headless            = headless;
+#ifdef SKI_SHIPPING_BUILD
+    r.auto_reload_enabled = false;
+#else
     r.auto_reload_enabled = !headless;
+#endif
     r.poll_interval       = 0.50f;
     r.debounce_delay      = 0.15f;
     return r;
@@ -224,6 +228,9 @@ bool SkiGameRunnerUpdate(SkiGameRunner *runner, SkiLuaVM *vm, float dt) {
     if (runner->headless || !paths || !paths->has_game) {
         return false;
     }
+#ifdef SKI_SHIPPING_BUILD
+    return false;
+#endif
 
     // F7 toggles auto hot-reload watcher
     if (IsKeyPressed(KEY_F7)) {
