@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+  "runtime.version": "Lua 5.4",
+  "runtime.builtin": {
+    "io": "disable",
+    "os": "disable",
+    "debug": "disable",
+    "package": "enable"
+  },
+  "workspace.library": [
+    "types"
+  ],
+  "workspace.ignoreDir": [
+    "cmake-build-debug",
+    "cmake-build-release",
+    "build",
+    "third_party"
+  ],
+  "diagnostics.globals": [
+    "engine"
+  ],
+  "type.checkTableShape": true
+}
