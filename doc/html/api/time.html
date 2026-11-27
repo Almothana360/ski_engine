@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.time — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_time">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.time</code></h1>
+            <p class="lead">
+                Frame clocks, fixed-step deltas, monotonic uptime, and global time scaling for hit-stop and slow-motion effects.
+            </p>
+
+            <h2 id="summary">Quick Reference</h2>
+            <table>
+                <thead><tr><th>Function</th><th>Returns</th><th>Description</th></tr></thead>
+                <tbody>
+                <tr><td><code>engine.time.now()</code></td><td><code>number</code></td><td>Monotonic seconds elapsed since VM boot</td></tr>
+                <tr><td><code>engine.time.dt()</code></td><td><code>number</code></td><td>Scaled delta time for the current frame</td></tr>
+                <tr><td><code>engine.time.unscaled_dt()</code></td><td><code>number</code></td><td>Raw frame delta time unaffected by <code>set_scale</code></td></tr>
+                <tr><td><code>engine.time.fixed_dt()</code></td><td><code>number</code></td><td>Fixed physics step duration (e.g., <code>1/60</code>)</td></tr>
+                <tr><td><code>engine.time.elapsed()</code></td><td><code>number</code></td><td>Accumulated scaled game seconds</td></tr>
+                <tr><td><code>engine.time.unscaled_elapsed()</code></td><td><code>number</code></td><td>Accumulated unscaled wall seconds</td></tr>
+                <tr><td><code>engine.time.frame()</code></td><td><code>integer</code></td><td>Total frames ticked since VM boot</td></tr>
+                <tr><td><code>engine.time.fps()</code></td><td><code>integer</code></td><td>Current frames per second</td></tr>
+                <tr><td><code>engine.time.set_scale(scale)</code></td><td><code>void</code></td><td>Set global simulation speed (clamped to <code>0.0..4.0</code>)</td></tr>
+                <tr><td><code>engine.time.get_scale()</code></td><td><code>number</code></td><td>Current time scale multiplier (default <code>1.0</code>)</td></tr>
+                </tbody>
+            </table>
+
+            <h2 id="example">Slow-Motion &amp; Hit-Stop Example</h2>
+            <div class="fn-card" id="set-scale">
+                <div class="fn-sig">engine.time.set_scale(scale) / engine.time.get_scale()</div>
+                <div class="fn-meta"><span class="pill">range [0.0..4.0]</span></div>
+                <p>Scales <code>gameDt</code> fed to <code>on_fixed_update</code>, Jolt physics, <code>on_update</code>, animations, and particles—while UI overlays and <code>engine.input</code> remain responsive using unscaled time.</p>
+                <div class="code-block"><pre><code class="language-lua">-- Trigger brief bullet-time slow-mo on boss kill, recover with unscaled_dt
+function Play:trigger_hitstop(duration)
+    self.hitstop = duration
+    engine.time.set_scale(0.15)
+end
+
+function Play:on_update(dt)
+    if self.hitstop and self.hitstop > 0 then
+        self.hitstop = self.hitstop - engine.time.unscaled_dt()
+        if self.hitstop <= 0 then
+            engine.time.set_scale(1.0)
+        end
+    end
+end</code></pre></div>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="storage.html">engine.storage</a></span>
+                <span>Next: <a href="assets.html">engine.assets &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

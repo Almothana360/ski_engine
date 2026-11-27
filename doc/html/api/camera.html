@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.camera — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_camera">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.camera</code></h1>
+            <p class="lead">
+                Multi-mode 3D camera controller featuring damped top-down entity tracking with aim look-ahead,
+                orbital title backdrops, debug free-cam, screen shake, and screen/world projections.
+            </p>
+
+            <h2 id="modes">Camera Modes &amp; Following</h2>
+
+            <div class="fn-card" id="set-mode">
+                <div class="fn-sig">engine.camera.set_mode(mode) / get_mode() / reset()</div>
+                <div class="fn-meta"><span class="pill">"topdown" | "orbital" | "free" | "fixed"</span></div>
+                <p>Switches the active controller behavior. Aliases <code>"top_down"</code> and <code>"orbit"</code> are also accepted.</p>
+            </div>
+
+            <div class="fn-card" id="follow">
+                <div class="fn-sig">follow_entity(entity_id [, snap]) / clear_follow() / snap()</div>
+                <div class="fn-meta"><span class="pill">snap default: false</span></div>
+                <p>Tracks an active entity smoothly in <code>topdown</code> or <code>orbital</code> mode. Pass <code>snap = true</code> on scene entry to jump immediately without initial camera fly-in.</p>
+            </div>
+
+            <div class="fn-card" id="topdown-params">
+                <div class="fn-sig">engine.camera.set_topdown(params)</div>
+                <p>Updates any subset of top-down tracking parameters:</p>
+                <table>
+                    <thead><tr><th>Field</th><th>Default</th><th>Description</th></tr></thead>
+                    <tbody>
+                    <tr><td><code>distance</code></td><td><code>18.0</code></td><td>Camera distance from focus target</td></tr>
+                    <tr><td><code>pitch_deg</code></td><td><code>52.0</code></td><td>Elevation angle above ground (degrees)</td></tr>
+                    <tr><td><code>yaw_deg</code></td><td><code>0.0</code></td><td>Horizontal rotation angle (degrees)</td></tr>
+                    <tr><td><code>follow_damping</code></td><td><code>8.0</code></td><td>Exponential follow smoothing rate</td></tr>
+                    <tr><td><code>look_ahead_dist</code></td><td><code>2.4</code></td><td>Max stick/aim lead offset in world units</td></tr>
+                    <tr><td><code>look_ahead_damping</code></td><td><code>6.0</code></td><td>Look-ahead smoothing rate</td></tr>
+                    <tr><td><code>target_y_offset</code></td><td><code>0.8</code></td><td>Vertical offset above followed entity origin</td></tr>
+                    <tr><td><code>zoom_min</code> / <code>zoom_max</code></td><td><code>8.0</code> / <code>36.0</code></td><td>Scroll-wheel zoom clamp bounds</td></tr>
+                    <tr><td><code>zoom_speed</code></td><td><code>1.5</code></td><td>Zoom delta per wheel notch</td></tr>
+                    <tr><td><code>allow_wheel_zoom</code></td><td><code>true</code></td><td>Enable mouse-wheel zooming</td></tr>
+                    </tbody>
+                </table>
+                <div class="code-block"><pre><code class="language-lua">engine.camera.set_mode("topdown")
+engine.camera.set_topdown({
+    distance = 22.0,
+    pitch_deg = 52.0,
+    follow_damping = 8.5,
+    look_ahead_dist = 2.2
+})
+engine.camera.follow_entity(self.player, true)</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="orbital-params">
+                <div class="fn-sig">engine.camera.set_orbital(params)</div>
+                <p>Configures orbital mode with <code>{ yaw_deg, pitch_deg, distance, auto_speed }</code> (<code>auto_speed</code> in degrees/sec is ideal for live title screens).</p>
+                <div class="code-block"><pre><code class="language-lua">engine.camera.set_mode("orbital")
+engine.camera.set_target(0, 1.5, 0)
+engine.camera.set_orbital({ distance = 18.0, pitch_deg = 28.0, yaw_deg = 0.0, auto_speed = 14.0 })</code></pre></div>
+            </div>
+
+            <h2 id="direct">Direct Transform, FOV &amp; Shake</h2>
+
+            <div class="fn-card" id="pos-target-fov">
+                <div class="fn-sig">set_position / get_position / set_target / get_target / set_fov / get_fov</div>
+                <div class="fn-meta"><span class="pill ret">x, y, z</span><span class="pill ret">fovy_deg</span></div>
+                <p>Directly reads or sets camera eye position, look-at anchor target, and vertical field of view in degrees.</p>
+            </div>
+
+            <div class="fn-card" id="shake">
+                <div class="fn-sig">engine.camera.add_shake(amount) / get_move_speed()</div>
+                <div class="fn-meta"><span class="pill ret">number</span></div>
+                <p>Adds decaying trauma shake (blended with particle explosion shake) without corrupting the unshaken picking ray. <code>get_move_speed()</code> returns current camera world velocity.</p>
+            </div>
+
+            <h2 id="projection">Planar Basis &amp; Projections</h2>
+
+            <div class="fn-card" id="planar-basis">
+                <div class="fn-sig">engine.camera.planar_basis()</div>
+                <div class="fn-meta"><span class="pill ret">rx, rz, fx, fz</span></div>
+                <p>Returns normalized horizontal XZ screen-right and screen-forward vectors matching the current camera yaw. Always use this with <code>engine.input.move()</code> so movement stays screen-aligned at any yaw angle.</p>
+                <div class="code-block"><pre><code class="language-lua">local mx, my = engine.input.move()
+local rx, rz, fx, fz = engine.camera.planar_basis()
+local vx = rx * mx - fx * my
+local vz = rz * mx - fz * my</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="world-screen">
+                <div class="fn-sig">world_to_screen(x, y, z) / screen_to_ray(sx, sy)</div>
+                <div class="fn-meta"><span class="pill ret">visible, sx, sy</span><span class="pill ret">ox, oy, oz, dx, dy, dz</span></div>
+                <p>Projects a 3D world point into screen coordinates (useful for floating HP bars or damage numbers; returns <code>visible = false</code> if behind the camera), or builds a 3D world ray from screen coordinates.</p>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="terrain.html">engine.terrain</a></span>
+                <span>Next: <a href="physics.html">engine.physics &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

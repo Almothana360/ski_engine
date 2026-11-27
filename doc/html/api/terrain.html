@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.terrain — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_terrain">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.terrain</code></h1>
+            <p class="lead">
+                Centered world terrain supporting flat arenas, grayscale heightmap images, and procedural rolling hills.
+                Keeps an exact CPU height grid in both windowed and <code>--headless</code> modes and syncs 1:1 with Jolt Physics.
+            </p>
+
+            <h2 id="creators">Creating &amp; Styling Terrain</h2>
+
+            <div class="fn-card" id="create-flat">
+                <div class="fn-sig">engine.terrain.create_flat(size_x, size_z [, base_y [, tint [, sync_physics]]])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">base_y: 0.0</span><span class="pill">tint: "green"</span><span class="pill">sync_physics: true</span></div>
+                <p>Creates a flat ground plane centered at <code>(0, base_y, 0)</code> spanning <code>[-size_x/2, +size_x/2]</code> by <code>[-size_z/2, +size_z/2]</code>. When <code>sync_physics</code> is <code>true</code>, automatically builds a matching static Jolt collider on layer <code>"terrain"</code>.</p>
+            </div>
+
+            <div class="fn-card" id="load-heightmap">
+                <div class="fn-sig">engine.terrain.load_heightmap(rel_path, size_x, max_y, size_z [, base_y [, tint [, sync_physics]]])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">max grid: 254x254</span></div>
+                <p>Builds a heightfield mesh from a grayscale image (<code>.png</code>, <code>.bmp</code>, etc.) where black = <code>base_y</code> and white = <code>base_y + max_y</code>. Images larger than 254 pixels per axis are downsampled safely to stay inside 16-bit mesh indices.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.terrain.load_heightmap("assets/maps/valley.png", 120, 8.0, 120, 0, "green", true)</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="create-hills">
+                <div class="fn-sig">engine.terrain.create_hills(grid_res, size_x, max_y, size_z [, base_y [, tint [, sync_physics]]])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">grid_res &lt;= 254</span></div>
+                <p>Generates smooth procedural hills directly in memory—ideal for instant prototypes and arenas with zero image assets.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.terrain.create_hills(56, 92, 3.0, 92, 0, "green", true)</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="appearance">
+                <div class="fn-sig">set_texture(tex_id [, keep_procedural_grass]) / set_uv_tiling(tiling) / sync_physics() / unload()</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Applies a cached diffuse texture (setting <code>keep_procedural_grass = false</code> by default so custom textures aren't tinted by procedural grass), adjusts UV repeat scale, manually re-syncs the Jolt terrain body, or unloads the current terrain.</p>
+            </div>
+
+            <h2 id="queries">Spatial Queries (CPU &amp; Headless Safe)</h2>
+
+            <div class="fn-card" id="height-normal">
+                <div class="fn-sig">is_loaded() / is_inside(x, z) / get_height(x, z) / get_normal(x, z) / get_size()</div>
+                <div class="fn-meta"><span class="pill ret">boolean / number / nx, ny, nz / sx, sy, sz</span></div>
+                <p>Fast barycentric CPU height and surface normal sampling matching the rendered mesh and Jolt triangles exactly.</p>
+                <div class="code-block"><pre><code class="language-lua">local ground_y = engine.terrain.get_height(x, z)
+local nx, ny, nz = engine.terrain.get_normal(x, z)
+-- Place a pickup 0.45 units above the slope
+engine.entity.spawn({ model = gem_mesh, position = { x, ground_y + 0.45, z }, tint = "lime" })</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="raycast">
+                <div class="fn-sig">engine.terrain.raycast(ox, oy, oz, dx, dy, dz [, max_dist])</div>
+                <div class="fn-meta"><span class="pill ret">hit, hx, hy, hz, nx, ny, nz</span><span class="pill">max_dist default: 250.0</span></div>
+                <p>Marches and refines a ray against the CPU heightfield. Returns <code>false</code> if the ray misses.</p>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="entity.html">engine.entity</a></span>
+                <span>Next: <a href="camera.html">engine.camera &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

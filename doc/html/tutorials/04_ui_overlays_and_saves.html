@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tutorial 4: UI Overlays &amp; Saves — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="tut_04">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1>Tutorial 4: UI Overlays, Upgrade Cards &amp; JSON Saves</h1>
+            <p class="lead">
+                Build a shared state module backed by sandboxed JSON persistence, a pausing menu overlay,
+                and a controller-friendly 3-card level-up screen using <code>engine.ui.card()</code>.
+            </p>
+
+            <h2 id="shared-state">1. Shared Profile &amp; JSON Persistence</h2>
+            <p>Create <code>shared/state.lua</code> so every scene reads and saves high scores safely into <code>saves/profile.json</code>:</p>
+            <div class="code-block"><pre><code class="language-lua">local State = {}
+
+State.profile = { best_score = 0, best_wave = 1, runs_played = 0 }
+State.run     = { level = 1, score = 0, fire_rate = 3.0, multishot = 1 }
+
+function State.load_profile()
+    local data = engine.storage.load_json("profile.json")
+    if type(data) == "table" then
+        State.profile.best_score  = tonumber(data.best_score)  or 0
+        State.profile.best_wave   = tonumber(data.best_wave)   or 1
+        State.profile.runs_played = tonumber(data.runs_played) or 0
+    end
+end
+
+function State.save_profile()
+    engine.storage.save_json("profile.json", State.profile, true)
+end
+
+return State</code></pre></div>
+
+            <h2 id="pause-overlay">2. Create a Pausing Overlay (<code>scenes/pause.lua</code>)</h2>
+            <p>Pushing an overlay with <code>engine.scene.push_overlay("pause", true)</code> freezes Jolt physics and base-scene updates while leaving your 3D world rendered in the background:</p>
+            <div class="code-block"><pre><code class="language-lua">---@type SkiScene
+local Pause = {}
+
+function Pause:on_enter()
+    -- Reset focus so gamepad/keyboard navigation starts on the first button
+    engine.ui.reset_focus()
+end
+
+function Pause:on_update(dt)
+    if engine.input.is_pressed("pause") or engine.input.is_pressed("cancel") then
+        engine.scene.pop_overlay()
+    end
+end
+
+function Pause:on_draw_ui()
+    engine.ui.dim_backdrop(0.58)
+
+    local panel = engine.ui.anchor_rect("center", 0, 0, 340, 260)
+    engine.ui.panel(panel)
+    engine.ui.label("PAUSED", panel.x + panel.w * 0.5, panel.y + 20, 28, "gold", "center")
+
+    local bx, bw = panel.x + 36, panel.w - 72
+    if engine.ui.button({ x = bx, y = panel.y + 76, w = bw, h = 44 }, "Resume", true) then
+        engine.scene.pop_overlay()
+    end
+    if engine.ui.button({ x = bx, y = panel.y + 132, w = bw, h = 44 }, "Restart Run", true) then
+        engine.scene.clear_overlays()
+        engine.scene.reload()
+    end
+    if engine.ui.button({ x = bx, y = panel.y + 188, w = bw, h = 44 }, "Quit", true) then
+        engine.scene.quit()
+    end
+end
+
+return Pause</code></pre></div>
+
+            <h2 id="levelup-cards">3. Three-Card Upgrade Overlay (<code>scenes/levelup.lua</code>)</h2>
+            <p>Use <code>engine.ui.virtual_size()</code> to center three selectable upgrade cards across any aspect ratio (16:9 or ultrawide):</p>
+            <div class="code-block"><pre><code class="language-lua">local State = require("shared.state")
+
+---@type SkiScene
+local LevelUp = {}
+
+local CHOICES = {
+    { title = "Overclocked Barrel", accent = "gold",    body = "+25% fire rate.",     apply = function(r) r.fire_rate = r.fire_rate * 1.25 end },
+    { title = "Split Volley",       accent = "skyblue", body = "+1 extra projectile.", apply = function(r) r.multishot = r.multishot + 1 end },
+    { title = "Reinforced Core",    accent = "red",     body = "Restore full health.", apply = function(r) r.hp = r.max_hp end },
+}
+
+function LevelUp:on_enter()
+    engine.ui.reset_focus()
+end
+
+function LevelUp:on_draw_ui()
+    engine.ui.dim_backdrop(0.65)
+
+    local card_w, card_h, gap = 270, 300, 26
+    local total_w = #CHOICES * card_w + (#CHOICES - 1) * gap
+    local vw, vh = engine.ui.virtual_size()
+    local start_x = (vw - total_w) * 0.5
+    local start_y = (vh - card_h) * 0.5 + 20
+
+    for i, c in ipairs(CHOICES) do
+        local rc = { x = start_x + (i - 1) * (card_w + gap), y = start_y, w = card_w, h = card_h }
+        if engine.ui.card(rc, {
+            title = c.title,
+            subtitle = "Upgrade",
+            body = c.body,
+            accent = c.accent
+        }) then
+            c.apply(State.run)
+            engine.scene.pop_overlay()
+            return
+        end
+    end
+end
+
+return LevelUp</code></pre></div>
+
+            <p>Register both overlays in <code>main.lua</code> and open them from <code>play.lua</code> via <code>engine.scene.push_overlay("pause", true)</code> or <code>engine.scene.push_overlay("levelup", true)</code>. Both mouse hover/click and D-Pad/Arrow + <kbd>Enter</kbd>/<kbd>Pad A</kbd> work automatically.</p>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="03_combat_and_events.html">Tutorial 3: Combat &amp; CCD Events</a></span>
+                <span>Next: <a href="05_visuals_and_audio.html">Tutorial 5: Visuals, VFX &amp; Audio &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

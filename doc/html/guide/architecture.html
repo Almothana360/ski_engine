@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Scenes &amp; Frame Loop — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="architecture">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1>Scenes, Overlays &amp; Frame Loop</h1>
+            <p class="lead">
+                Understanding Ski Engine's lifecycle hooks, fixed-vs-variable timesteps, pause overlays,
+                and coordinate conventions prevents the most common gameplay bugs.
+            </p>
+
+            <h2 id="scene-hooks">Scene Lifecycle Hooks</h2>
+            <p>A scene is a Lua table returned by a script (or registered inline) implementing any subset of five optional methods:</p>
+            <div class="code-block"><pre><code class="language-lua">---@type SkiScene
+local Scene = {}
+
+function Scene:on_enter(params, is_overlay)
+    -- Allocate assets, terrain, entities, and physics bodies here
+end
+
+function Scene:on_fixed_update(fixed_dt)
+    -- Runs at fixed_hz (default 60 Hz) right BEFORE Jolt steps physics.
+    -- Set velocities, forces, and steering here.
+end
+
+function Scene:on_update(dt, is_overlay)
+    -- Runs once per frame AFTER physics.
+    -- Read engine.physics.get_events(), handle input, spawn/destroy entities.
+end
+
+function Scene:on_draw_ui(is_overlay)
+    -- Immediate-mode 720p virtual UI calls (engine.ui.*).
+end
+
+function Scene:on_exit(is_overlay)
+    -- Optional cleanup before scene-scoped assets/entities/physics are wiped.
+end
+
+return Scene</code></pre></div>
+
+            <h2 id="frame-order">Exact Per-Frame Execution Order</h2>
+            <ol>
+                <li><strong>Time &amp; Input:</strong> Raw <code>dt</code> is clamped to <code>0.1s</code>, scaled by <code>engine.time.set_scale()</code>, and input is polled with unscaled time.</li>
+                <li><strong>Pending Scene Ops:</strong> Queued calls to <code>engine.scene.load</code>, <code>reload</code>, <code>push_overlay</code>, <code>pop_overlay</code>, and <code>clear_overlays</code> execute cleanly here.</li>
+                <li><strong>Fixed Simulation Loop (when world is not paused):</strong>
+                    <ul>
+                        <li><code>Scene:on_fixed_update(fixed_dt)</code> runs on the active base scene.</li>
+                        <li><strong>Jolt Physics Step:</strong> pushes script transform edits into Jolt, steps rigid bodies, buffers contact/trigger events, and syncs simulated transforms back to entities.</li>
+                    </ul>
+                </li>
+                <li><strong>Variable Update:</strong>
+                    <ul>
+                        <li>If not paused: <code>on_update(game_dt)</code> runs on the base scene and overlays, followed by skeletal animations, environment/sun, camera follow, and particles.</li>
+                        <li>If paused: only active overlay scenes run <code>on_update(unscaled_dt, true)</code>; world physics, animations, and particles stay frozen.</li>
+                    </ul>
+                </li>
+                <li><strong>End-of-Tick Cleanup:</strong> Physics contact events are cleared, and entities marked with <code>engine.entity.destroy()</code> are finalized (automatically detaching their Jolt bodies).</li>
+                <li><strong>Rendering &amp; Audio:</strong> Shadow depth pass &rarr; world picking ray &rarr; 3D audio listener/music stream update &rarr; sky dome, terrain, toon entities, ink outlines, particles &rarr; 2D speed lines &rarr; <code>on_draw_ui</code> (base scene first, then overlays bottom-to-top).</li>
+            </ol>
+
+            <div class="callout warn">
+                <div class="callout-title">Where to Read Physics Events</div>
+                Always call <code>engine.physics.get_events()</code> inside <code>on_update(dt)</code>—never inside <code>on_fixed_update()</code> (which runs before the Jolt step) and never inside <code>on_draw_ui()</code> (which runs after events are cleared).
+            </div>
+
+            <h2 id="scoped-cleanup">Automatic Scene Cleanup</h2>
+            <p>When switching base scenes with <code>engine.scene.load("next")</code> or <code>engine.scene.reload()</code>, Ski Engine automatically wipes scene-scoped resources:</p>
+            <ul>
+                <li>All non-persistent entities (<code>persistent = false</code>) are destroyed.</li>
+                <li>All scene-scoped assets (<code>scope = "scene"</code>) are unloaded.</li>
+                <li>All physics bodies and terrain are cleared.</li>
+                <li>Active particles are cleared.</li>
+            </ul>
+            <p>Pushing or popping an <strong>overlay</strong> (such as a Pause menu or Level-Up card screen) leaves the world intact.</p>
+
+            <h2 id="conventions">Coordinate, Input &amp; Visual Conventions</h2>
+            <ul>
+                <li><strong>Right-Handed 3D:</strong> <code>+Y</code> is up.</li>
+                <li><strong>Screen-Space Move Stick:</strong> <code>engine.input.move()</code> returns <code>mx, my</code> in <code>[-1..1]</code> where <strong>Up is <code>-1</code></strong> and <strong>Down is <code>+1</code></strong>. Project onto the camera's ground plane with:
+                    <div class="code-block"><pre><code class="language-lua">local mx, my = engine.input.move()
+local rx, rz, fx, fz = engine.camera.planar_basis()
+local vx = rx * mx - fx * my
+local vz = rz * mx - fz * my</code></pre></div>
+                </li>
+                <li><strong>Primitive Pivots:</strong> <code>cube</code> and <code>sphere</code> primitives are center-pivoted, while <code>cylinder</code> and <code>cone</code> have their pivot at the base (<code>y = 0</code>). When attaching a Jolt capsule to a cylinder mesh, pass <code>offset = { 0, height * 0.5, 0 }</code>.</li>
+                <li><strong>Outline Width Scaling:</strong> Outlines scale with camera distance (<code>clamp(dist, 2, 40)</code>). At typical top-down distances (<code>18..24</code>), use <code>0.002</code> to <code>0.004</code>.</li>
+            </ul>
+
+            <h2 id="headless-ci">Headless CI Mode</h2>
+            <p>When launched with <code>--headless</code>, <code>engine.headless</code> is <code>true</code>. The engine runs up to 600 fixed ticks without a window or audio device and exits with code <code>0</code> if your script calls <code>engine.scene.quit()</code> cleanly (or code <code>1</code> on any Lua error):</p>
+            <div class="code-block"><pre><code class="language-lua">if engine.headless then
+    self.ci_ticks = (self.ci_ticks or 0) + 1
+    if self.ci_ticks >= 45 then
+        engine.log("Headless CI check passed!")
+        engine.scene.quit()
+    end
+    return
+end</code></pre></div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="getting_started.html">Getting Started</a></span>
+                <span>Next: <a href="packaging.html">Shipping &amp; Packaging &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

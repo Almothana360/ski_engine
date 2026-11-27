@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.storage — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_storage">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.storage</code></h1>
+            <p class="lead">
+                Sandboxed text and JSON file persistence confined strictly to <code>&lt;game_root&gt;/saves/</code>.
+                Writes use atomic <code>.tmp</code>-then-rename replacement so power loss never corrupts save files.
+            </p>
+
+            <div class="callout warn">
+                <div class="callout-title">Sandbox &amp; Size Limits</div>
+                Paths containing <code>..</code> or absolute roots (<code>C:/...</code>, <code>/...</code>) are rejected and return <code>false</code> / <code>nil</code>. Nested subfolders like <code>"slots/run1.json"</code> are created automatically. Maximum read size is <strong>16 MiB</strong>.
+            </div>
+
+            <h2 id="functions">Functions</h2>
+
+            <div class="fn-card" id="json">
+                <div class="fn-sig">engine.storage.save_json(rel_path, value [, pretty]) / load_json(rel_path)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill ret">any | nil</span><span class="pill">pretty default: true</span></div>
+                <p>Serializes any Lua table, array, string, number, or boolean via cJSON and reads it back natively as Lua values.</p>
+                <div class="code-block"><pre><code class="language-lua">local profile = engine.storage.load_json("profile.json") or {
+    best_score = 0,
+    unlocked = { "scout", "tank" }
+}
+
+profile.best_score = math.max(profile.best_score, 4200)
+engine.storage.save_json("profile.json", profile, true)</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="text">
+                <div class="fn-sig">engine.storage.save_text(rel_path, text) / load_text(rel_path)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill ret">string | nil</span></div>
+                <p>Saves or loads arbitrary UTF-8 text files inside <code>saves/</code>.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.storage.save_text("logs/last_run.txt", "Wave 7 - 112 kills")
+local txt = engine.storage.load_text("logs/last_run.txt")</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="exists-delete">
+                <div class="fn-sig">engine.storage.exists(rel_path) / delete(rel_path)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Checks whether a save file exists or permanently deletes it from <code>saves/</code>.</p>
+                <div class="code-block"><pre><code class="language-lua">if engine.storage.exists("slot1.json") then
+    engine.storage.delete("slot1.json")
+end</code></pre></div>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="audio.html">engine.audio</a></span>
+                <span>Next: <a href="time.html">engine.time &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

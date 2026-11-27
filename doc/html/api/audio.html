@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.audio — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_audio">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.audio</code></h1>
+            <p class="lead">
+                Cached 8-voice polyphonic SFX with 3D spatial attenuation/panning, looping ambient voices,
+                and a dual-deck streaming music player with smooth track crossfading. Safe and muted automatically in <code>--headless</code> mode.
+            </p>
+
+            <h2 id="play-opts"><code>SkiAudioPlayOpts</code> Table</h2>
+            <table>
+                <thead><tr><th>Field</th><th>Default</th><th>Description</th></tr></thead>
+                <tbody>
+                <tr><td><code>volume</code></td><td><code>1.0</code></td><td>Playback gain (<code>0.0..1.0</code>), scaled by <code>sfx_volume</code></td></tr>
+                <tr><td><code>pitch</code></td><td><code>1.0</code></td><td>Base playback speed / pitch multiplier (clamped <code>0.25..3.0</code>)</td></tr>
+                <tr><td><code>pitch_jitter</code></td><td><code>0.0</code></td><td>Random <code>+/-</code> pitch variance per shot (e.g., <code>0.08</code> reduces repetition)</td></tr>
+                <tr><td><code>min_dist</code></td><td><code>4.0</code></td><td>3D radius of full volume</td></tr>
+                <tr><td><code>max_dist</code></td><td><code>42.0</code></td><td>3D distance where sound rolls off to silence</td></tr>
+                </tbody>
+            </table>
+
+            <h2 id="sfx">Cached Sound Effects</h2>
+
+            <div class="fn-card" id="load">
+                <div class="fn-sig">engine.audio.load(rel_path [, scope])</div>
+                <div class="fn-meta"><span class="pill ret">SkiSoundId | nil</span><span class="pill">max 128 sounds, 8 voices each</span></div>
+                <p>Loads and caches a sound file (<code>.wav</code>, <code>.ogg</code>, <code>.mp3</code>) relative to the game folder. Pass <code>"persistent"</code> or <code>true</code> for <code>scope</code> to keep it loaded across scene switches.</p>
+                <div class="code-block"><pre><code class="language-lua">self.sfx_shot = engine.audio.load("assets/sfx/laser.wav", "scene")
+self.sfx_ui   = engine.audio.load("assets/sfx/click.wav", "persistent")</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="sfx-manage">
+                <div class="fn-sig">engine.audio.is_valid(sound_id) / unload(sound_id)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Checks whether a handle is still live or explicitly frees the sound buffer and any active loops referencing it.</p>
+            </div>
+
+            <div class="fn-card" id="play">
+                <div class="fn-sig">engine.audio.play(sound_id [, opts])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Plays a centered 2D one-shot sound on the next available voice alias.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.audio.play(self.sfx_shot, { volume = 0.75, pitch = 1.0, pitch_jitter = 0.08 })</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="play-3d">
+                <div class="fn-sig">engine.audio.play_3d(sound_id, x, y, z [, opts])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Plays a spatialized 3D one-shot relative to the active camera listener with quadratic rolloff and stereo panning. Automatically culled beyond <code>max_dist</code>.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.audio.play_3d(self.sfx_boom, ex, ey, ez, {
+    volume = 0.9, pitch_jitter = 0.12, min_dist = 6.0, max_dist = 48.0
+})</code></pre></div>
+            </div>
+
+            <h2 id="loops">Looping Ambient Voices</h2>
+
+            <div class="fn-card" id="play-loop">
+                <div class="fn-sig">engine.audio.play_loop(sound_id [, volume [, pitch]])</div>
+                <div class="fn-meta"><span class="pill ret">SkiLoopId | nil</span><span class="pill">max 16 loops</span></div>
+                <p>Starts a continuous 2D looping sound alias managed automatically each frame.</p>
+            </div>
+
+            <div class="fn-card" id="play-loop-3d">
+                <div class="fn-sig">engine.audio.play_loop_3d(sound_id, x, y, z [, volume [, pitch [, min_dist [, max_dist]]]])</div>
+                <div class="fn-meta"><span class="pill ret">SkiLoopId | nil</span></div>
+                <p>Starts a continuous 3D spatialized loop (such as fire crackle, thruster hum, or wind) whose gain and pan update every frame as the camera moves.</p>
+            </div>
+
+            <div class="fn-card" id="loop-control">
+                <div class="fn-sig">set_loop_volume(id, vol) / set_loop_position(id, x, y, z) / is_loop_valid(id) / stop_loop(id) / stop_all_loops()</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Modifies or stops active loop handles. Stopping a loop frees its voice slot immediately.</p>
+                <div class="code-block"><pre><code class="language-lua">local hum = engine.audio.play_loop_3d(self.sfx_engine, 0, 1, 0, 0.5, 1.0, 4.0, 30.0)
+-- Inside on_update:
+engine.audio.set_loop_position(hum, px, py, pz)</code></pre></div>
+            </div>
+
+            <h2 id="music">Streaming Background Music</h2>
+            <p>Background tracks stream directly from disk via a dual-deck mixer without loading whole songs into RAM. Switching tracks with <code>fade_sec &gt; 0</code> performs a seamless crossfade.</p>
+
+            <div class="fn-card" id="play-music">
+                <div class="fn-sig">engine.audio.play_music(rel_path [, volume [, loop [, fade_sec]]])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">volume: 1.0</span><span class="pill">loop: true</span><span class="pill">fade_sec: 0.0</span></div>
+                <p>Starts or crossfades to a streaming music file (<code>.ogg</code>, <code>.mp3</code>, <code>.wav</code>). Calling with the already-playing path smoothly adjusts volume/loop without restarting the track.</p>
+                <div class="code-block"><pre><code class="language-lua">-- Crossfade into boss music over 1.5 seconds
+engine.audio.play_music("assets/music/boss_theme.ogg", 0.7, true, 1.5)</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="music-control">
+                <div class="fn-sig">stop_music([fade_sec]) / pause_music(paused) / is_music_playing() / current_music()</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill ret">string | nil</span></div>
+                <p>Fades out or immediately stops music, pauses/resumes streaming (for pause overlays), and queries playback state or active relative path.</p>
+            </div>
+
+            <h2 id="mixer">Mixer Buses &amp; Device Status</h2>
+
+            <div class="fn-card" id="volumes">
+                <div class="fn-sig">set_master_volume / get_master_volume / set_sfx_volume / get_sfx_volume / set_music_volume / get_music_volume / is_ready</div>
+                <div class="fn-meta"><span class="pill ret">number [0..1]</span><span class="pill ret">boolean</span></div>
+                <p>Independent master, SFX, and music gain buses. <code>is_ready()</code> returns <code>true</code> when a hardware audio device is active (<code>false</code> in headless mode).</p>
+                <div class="code-block"><pre><code class="language-lua">engine.audio.set_master_volume(0.85)
+engine.audio.set_sfx_volume(0.90)
+engine.audio.set_music_volume(0.55)</code></pre></div>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="input.html">engine.input</a></span>
+                <span>Next: <a href="storage.html">engine.storage &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

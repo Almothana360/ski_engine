@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.particles — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_particles">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.particles</code></h1>
+            <p class="lead">
+                Zero-allocation 1,024-particle VFX pool combining cel-shaded 3D puffs/debris, unlit flashes/sparks,
+                drifting wind leaves, anime screen-border speed lines, camera impact shake, and optional SFX binding.
+            </p>
+
+            <h2 id="spawners">One-Shot VFX Spawners</h2>
+
+            <div class="fn-card" id="bursts">
+                <div class="fn-sig">spawn_smoke(x, y, z [, scale [, tint]]) / spawn_small_explosion(x, y, z) / spawn_big_explosion(x, y, z) / spawn_muzzle_flash(x, y, z, fx, fy, fz)</div>
+                <p>Spawns layered cel-shaded smoke, tumbling debris, fire cores, sparks, expanding shockwave rings, or directional muzzle flashes.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.particles.spawn_muzzle_flash(px + aim_x, py + 0.85, pz + aim_z, aim_x, 0, aim_z)
+engine.particles.spawn_big_explosion(boss_x, boss_y + 0.6, boss_z)
+engine.particles.spawn_smoke(px, py + 0.3, pz, 1.3, "white")</code></pre></div>
+            </div>
+
+            <h2 id="emitters">Continuous Emitters, Speed Lines &amp; Shake</h2>
+
+            <div class="fn-card" id="ambient">
+                <div class="fn-sig">set_wind(enabled [, dx, dy, dz [, strength]]) / prewarm_leaves(x, y, z [, count]) / set_smoke_emitter(enabled [, x, y, z])</div>
+                <p>Drives continuous drifting leaves, wind ribbons, or chimney/campfire smoke columns. Call <code>prewarm_leaves</code> in <code>on_enter</code> so wind leaves are immediately visible on frame 1.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.particles.set_wind(true, 1.0, 0.0, 0.35, 1.8)
+engine.particles.prewarm_leaves(0, 2.5, 0, 26)</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="speed-lines">
+                <div class="fn-sig">set_speed_lines(enabled) / add_shake(amount) / clear() / count()</div>
+                <div class="fn-meta"><span class="pill ret">integer (count)</span></div>
+                <p>Toggles screen-edge comic speed lines (great during player dashes), triggers particle camera shake, clears active particles, or queries the active particle count.</p>
+            </div>
+
+            <h2 id="sfx-bank">Binding Particle SFX</h2>
+
+            <div class="fn-card" id="bind-sfx">
+                <div class="fn-sig">engine.particles.bind_sfx(bank)</div>
+                <p>Attaches cached <code>SkiSoundId</code> handles so particle events automatically play 3D spatialized audio and ambient loops. Any field may be omitted:</p>
+                <div class="code-block"><pre><code class="language-lua">engine.particles.bind_sfx({
+    smoke_puff       = sfx_puff,
+    smoke_loop       = sfx_fire_crackle,
+    small_explosion  = sfx_pop,
+    big_explosion    = sfx_boom,
+    muzzle_flash     = sfx_shot,
+    debris_bounce    = sfx_clack,
+    wind_loop        = sfx_wind,
+    wind_gust        = sfx_gust,
+    speed_lines_loop = sfx_whoosh
+})</code></pre></div>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="env.html">engine.env</a></span>
+                <span>Next: <a href="ui.html">engine.ui &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

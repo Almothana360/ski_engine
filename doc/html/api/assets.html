@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.assets — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_assets">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.assets</code></h1>
+            <p class="lead">
+                Deduplicated, lifetime-scoped cache for 3D models (<code>.glb</code>, <code>.gltf</code>, <code>.obj</code>),
+                procedural primitives, textures, and UTF-8 fonts. Identical loads share a single GPU resource automatically.
+            </p>
+
+            <h2 id="models">Loading Models &amp; Primitives</h2>
+
+            <div class="fn-card" id="load-model">
+                <div class="fn-sig">engine.assets.load_model(rel_path [, opts])</div>
+                <div class="fn-meta"><span class="pill ret">SkiAssetId | nil</span><span class="pill">max 512 total assets</span></div>
+                <p>Loads a 3D model from the game folder, automatically binds the engine toon shader, and optionally builds a smooth inverted-hull outline mesh and loads skeletal animations.</p>
+                <table>
+                    <thead><tr><th><code>opts</code> Field</th><th>Default</th><th>Description</th></tr></thead>
+                    <tbody>
+                    <tr><td><code>scope</code></td><td><code>"scene"</code></td><td><code>"scene"</code> or <code>"persistent"</code></td></tr>
+                    <tr><td><code>persistent</code></td><td><code>false</code></td><td>Shorthand for <code>scope = "persistent"</code></td></tr>
+                    <tr><td><code>build_outline</code></td><td><code>true</code></td><td>Generate welded smooth-normal outline mesh</td></tr>
+                    <tr><td><code>load_animations</code></td><td><code>false</code></td><td>Load skeletal <code>ModelAnimation</code> clips for <code>entity.play_anim</code></td></tr>
+                    </tbody>
+                </table>
+                <div class="code-block"><pre><code class="language-lua">local hero_mesh = engine.assets.load_model("assets/models/knight.glb", {
+    scope = "scene",
+    build_outline = true,
+    load_animations = true
+})
+engine.log("Clips:", engine.assets.model_anim_count(hero_mesh))</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="load-primitive">
+                <div class="fn-sig">engine.assets.load_primitive(shape [, desc [, opts]])</div>
+                <div class="fn-meta"><span class="pill ret">SkiAssetId | nil</span></div>
+                <p>Generates and caches a cel-shaded procedural primitive mesh (with welded outline hull).</p>
+                <table>
+                    <thead><tr><th><code>shape</code></th><th>Dimension Fields in <code>desc</code></th><th>Pivot</th></tr></thead>
+                    <tbody>
+                    <tr><td><code>"cube"</code> / <code>"box"</code></td><td><code>width</code>, <code>height</code>, <code>length</code> (or <code>depth</code>)</td><td>Center</td></tr>
+                    <tr><td><code>"sphere"</code></td><td><code>radius</code>, <code>rings</code>, <code>slices</code></td><td>Center</td></tr>
+                    <tr><td><code>"cylinder"</code></td><td><code>radius</code>, <code>height</code>, <code>slices</code></td><td>Bottom (<code>y = 0</code>)</td></tr>
+                    <tr><td><code>"cone"</code></td><td><code>radius</code>, <code>height</code>, <code>slices</code></td><td>Bottom (<code>y = 0</code>)</td></tr>
+                    <tr><td><code>"torus"</code> / <code>"knot"</code></td><td><code>radius</code>, <code>size</code>, <code>rad_seg</code>, <code>sides</code></td><td>Center</td></tr>
+                    <tr><td><code>"plane"</code></td><td><code>width</code>, <code>length</code>, <code>res_x</code>, <code>res_z</code></td><td>Center</td></tr>
+                    </tbody>
+                </table>
+                <div class="code-block"><pre><code class="language-lua">local player_mesh = engine.assets.load_primitive("cylinder", { radius = 0.45, height = 1.4, slices = 18 })
+local crate_mesh  = engine.assets.load_primitive("cube",     { width = 1.0, height = 1.0, length = 1.0 })
+local orb_mesh    = engine.assets.load_primitive("sphere",   { radius = 0.35, rings = 12, slices = 14 })</code></pre></div>
+            </div>
+
+            <h2 id="textures-fonts">Textures &amp; Fonts</h2>
+
+            <div class="fn-card" id="load-texture">
+                <div class="fn-sig">engine.assets.load_texture(rel_path [, opts_or_scope [, bilinear]])</div>
+                <div class="fn-meta"><span class="pill ret">SkiAssetId | nil</span><span class="pill">bilinear default: true</span></div>
+                <p>Loads a 2D image texture for UI panels, 9-slices, icons, terrain, or model diffuse overrides. Pass <code>bilinear = false</code> for crisp pixel art.</p>
+                <div class="code-block"><pre><code class="language-lua">local ui_frame = engine.assets.load_texture("assets/ui/panel_9slice.png", {
+    scope = "persistent",
+    bilinear = true
+})
+local w, h = engine.assets.texture_size(ui_frame)</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="set-model-texture">
+                <div class="fn-sig">engine.assets.set_model_texture(model_id, tex_id)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Binds a cached texture as a model's primary diffuse albedo map without risking double-free on unload.</p>
+            </div>
+
+            <div class="fn-card" id="load-font">
+                <div class="fn-sig">engine.assets.load_font(rel_path [, font_size [, opts]])</div>
+                <div class="fn-meta"><span class="pill ret">SkiAssetId | nil</span><span class="pill">font_size default: 32</span></div>
+                <p>Loads a TrueType/OpenType font packed with the requested UTF-8 glyph sets: <code>"ascii"</code>, <code>"latin"</code>/<code>"latin_ext"</code>, <code>"arabic"</code>, or <code>"all"</code> (or an array such as <code>{ "ascii", "arabic" }</code>).</p>
+                <div class="code-block"><pre><code class="language-lua">local ui_font = engine.assets.load_font("assets/fonts/Inter-Bold.ttf", 36, {
+    charset = "latin_ext",
+    scope = "persistent"
+})
+engine.ui.set_default_font(ui_font)</code></pre></div>
+            </div>
+
+            <h2 id="lifecycle">Validation, Queries &amp; Unloading</h2>
+
+            <div class="fn-card" id="lifecycle-funcs">
+                <div class="fn-sig">is_valid(id) / get_type(id) / unload(id) / unload_scope(scope) / model_anim_count(id) / texture_size(id) / counts()</div>
+                <div class="fn-meta"><span class="pill ret">boolean / string / integer / table</span></div>
+                <p>Inspect or manually free cached assets. <code>get_type</code> returns <code>"model"</code>, <code>"texture"</code>, <code>"font"</code>, or <code>"none"</code>. <code>counts()</code> returns <code>{ total, models, textures, fonts }</code>.</p>
+                <div class="code-block"><pre><code class="language-lua">local c = engine.assets.counts()
+engine.log(string.format("Assets: %d total (%d models, %d tex, %d fonts)",
+    c.total, c.models, c.textures, c.fonts))</code></pre></div>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="time.html">engine.time</a></span>
+                <span>Next: <a href="entity.html">engine.entity &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

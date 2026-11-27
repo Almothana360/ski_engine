@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.scene — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_scene">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.scene</code></h1>
+            <p class="lead">
+                Manages named base scenes, stacked UI overlays (pause, level-up, game over), world pause state,
+                and clean application exit. All transitions are queued and applied safely at the top of the next frame.
+            </p>
+
+            <h2 id="summary">Quick Reference</h2>
+            <table>
+                <thead><tr><th>Function</th><th>Returns</th><th>Description</th></tr></thead>
+                <tbody>
+                <tr><td><a href="#register"><code>register(name, script_or_table)</code></a></td><td><code>boolean</code></td><td>Register a scene by script path or inline table</td></tr>
+                <tr><td><a href="#load"><code>load(name [, params])</code></a></td><td><code>boolean</code></td><td>Queue full scene switch with automatic cleanup</td></tr>
+                <tr><td><a href="#reload"><code>reload()</code></a></td><td><code>boolean</code></td><td>Queue clean reload of the current base scene</td></tr>
+                <tr><td><a href="#push-overlay"><code>push_overlay(name [, pause_world [, params]])</code></a></td><td><code>boolean</code></td><td>Push an overlay scene on top of the active world</td></tr>
+                <tr><td><a href="#pop-overlay"><code>pop_overlay()</code></a></td><td><code>boolean</code></td><td>Pop the topmost overlay scene</td></tr>
+                <tr><td><a href="#clear-overlays"><code>clear_overlays()</code></a></td><td><code>boolean</code></td><td>Remove all active overlay scenes</td></tr>
+                <tr><td><a href="#queries"><code>current() / top_overlay() / overlay_count()</code></a></td><td><code>string|nil / int</code></td><td>Inspect active scene and overlay stack</td></tr>
+                <tr><td><a href="#pause"><code>set_paused(bool) / is_paused()</code></a></td><td><code>void / boolean</code></td><td>Control or query world simulation pause state</td></tr>
+                <tr><td><a href="#quit"><code>quit()</code></a></td><td><code>void</code></td><td>Request clean shutdown at end of frame</td></tr>
+                </tbody>
+            </table>
+
+            <h2 id="hooks"><code>SkiScene</code> Lifecycle Hooks</h2>
+            <p>Every registered scene table may implement any combination of these methods:</p>
+            <table>
+                <thead><tr><th>Hook</th><th>When Called</th></tr></thead>
+                <tbody>
+                <tr><td><code>on_enter(self, params, is_overlay)</code></td><td>Once when the scene becomes active; receives optional <code>params</code> passed to <code>load</code> or <code>push_overlay</code>.</td></tr>
+                <tr><td><code>on_fixed_update(self, fixed_dt)</code></td><td>Base scene only, at <code>fixed_hz</code> right before Jolt physics steps (skipped while paused).</td></tr>
+                <tr><td><code>on_update(self, dt, is_overlay)</code></td><td>Every frame after physics. When paused, runs only on overlays with unscaled <code>dt</code>.</td></tr>
+                <tr><td><code>on_draw_ui(self, is_overlay)</code></td><td>During the 2D UI pass (base scene first, then overlays bottom-to-top).</td></tr>
+                <tr><td><code>on_exit(self, is_overlay)</code></td><td>Once before the scene is popped or replaced.</td></tr>
+                </tbody>
+            </table>
+
+            <h2 id="functions">Functions</h2>
+
+            <div class="fn-card" id="register">
+                <div class="fn-sig">engine.scene.register(name, script_or_table)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">max 64 scenes</span></div>
+                <p>Registers a named scene backed either by a relative <code>.lua</code> file path (loaded on entry) or an inline Lua table implementing <code>SkiScene</code> hooks.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.scene.register("title",   "scenes/title.lua")
+engine.scene.register("play",    "scenes/play.lua")
+engine.scene.register("pause",   "scenes/pause.lua")
+engine.scene.register("levelup", "scenes/levelup.lua")</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="load">
+                <div class="fn-sig">engine.scene.load(name [, params])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">deferred</span></div>
+                <p>Queues a full transition to <code>name</code>. Before entering the new scene, Ski Engine exits all overlays and the old base scene, clears non-persistent entities, unloads scene-scoped assets, clears Jolt physics and terrain, and clears active particles.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.scene.load("play", { difficulty = "hard", start_crates = 8 })</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="reload">
+                <div class="fn-sig">engine.scene.reload()</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">deferred</span></div>
+                <p>Queues a clean exit, scoped resource wipe, and re-entry of the currently active base scene (ideal for "Restart Run" buttons).</p>
+                <div class="code-block"><pre><code class="language-lua">engine.scene.clear_overlays()
+engine.scene.reload()</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="push-overlay">
+                <div class="fn-sig">engine.scene.push_overlay(name [, pause_world [, params]])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">pause_world default: true</span><span class="pill">max 8 overlays</span></div>
+                <p>Pushes an overlay scene on top of the active base scene without destroying entities, terrain, or physics bodies. When <code>pause_world</code> is <code>true</code> (default), Jolt physics, animations, and base-scene updates freeze while the overlay ticks with unscaled <code>dt</code>.</p>
+                <div class="code-block"><pre><code class="language-lua">if engine.input.is_pressed("pause") then
+    engine.scene.push_overlay("pause", true)
+end</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="pop-overlay">
+                <div class="fn-sig">engine.scene.pop_overlay()</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">deferred</span></div>
+                <p>Removes the topmost overlay scene, invoking its <code>on_exit(true)</code> and unpausing the world if no remaining overlays request a pause.</p>
+            </div>
+
+            <div class="fn-card" id="clear-overlays">
+                <div class="fn-sig">engine.scene.clear_overlays()</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">deferred</span></div>
+                <p>Pops every active overlay in top-to-bottom order.</p>
+            </div>
+
+            <div class="fn-card" id="queries">
+                <div class="fn-sig">engine.scene.current() / top_overlay() / overlay_count()</div>
+                <div class="fn-meta"><span class="pill ret">string | nil</span><span class="pill ret">integer</span></div>
+                <p>Returns the active base scene name, the topmost overlay name (or <code>nil</code> if none), and the number of stacked overlays.</p>
+                <div class="code-block"><pre><code class="language-lua">if engine.scene.current() == "play" and engine.scene.overlay_count() == 0 then
+    engine.scene.push_overlay("levelup", true, { level = 4 })
+end</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="pause">
+                <div class="fn-sig">engine.scene.set_paused(paused) / engine.scene.is_paused()</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Manually pauses or unpauses world simulation. <code>is_paused()</code> returns <code>true</code> if paused manually <em>or</em> by any active pausing overlay.</p>
+            </div>
+
+            <div class="fn-card" id="quit">
+                <div class="fn-sig">engine.scene.quit()</div>
+                <div class="fn-meta"><span class="pill">clean shutdown</span></div>
+                <p>Signals the engine loop to exit cleanly after the current frame (and exits with status <code>0</code> in <code>--headless</code> mode).</p>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="index.html">Shared Types</a></span>
+                <span>Next: <a href="input.html">engine.input &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

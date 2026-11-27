@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tutorial 3: Combat &amp; CCD Events — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="tut_03">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1>Tutorial 3: Projectiles, Layers &amp; Combat Events</h1>
+            <p class="lead">
+                Wire up collision layers, fire high-speed CCD projectiles, process Jolt contact events safely
+                in <code>on_update()</code>, and build a radial shockwave using <code>overlap_sphere()</code>.
+            </p>
+
+            <h2 id="layer-matrix">1. Configure the Collision Matrix</h2>
+            <p>Set up layer rules once inside <code>on_enter()</code> so bullets pass cleanly out of the player and never collide with each other or pickups:</p>
+            <div class="code-block"><pre><code class="language-lua">engine.physics.set_layer_collision("projectile", "player", false)
+engine.physics.set_layer_collision("projectile", "pickup", false)
+engine.physics.set_layer_collision("projectile", "projectile", false)
+engine.physics.set_layer_collision("projectile", "enemy", true)
+engine.physics.set_layer_collision("projectile", "default", true)</code></pre></div>
+
+            <h2 id="ccd-bullet">2. Fire High-Speed CCD Projectiles</h2>
+            <p>Using <code>gravity_factor = 0.0</code> and <code>ccd = true</code> gives fast bullets swept <code>LinearCast</code> collision detection so even thin enemies or pillars never miss a hit:</p>
+            <div class="code-block"><pre><code class="language-lua">function Play:fire_bullet(px, py, pz, dx, dz)
+    local eid = engine.entity.spawn({
+        model = self.bullet_mesh,
+        position = { px + dx * 0.85, py + 0.85, pz + dz * 0.85 },
+        tint = "yellow",
+        tag = 3
+    })
+    if not eid then return end
+
+    local bid = engine.physics.attach(eid, {
+        shape = "sphere",
+        motion = "dynamic",
+        layer = "projectile",
+        radius = 0.22,
+        mass = 1.0,
+        gravity_factor = 0.0,
+        linear_damping = 0.0,
+        allow_sleeping = false,
+        ccd = true
+    })
+    engine.physics.set_velocity(bid, dx * 65.0, 0.0, dz * 65.0)
+    engine.particles.spawn_muzzle_flash(px + dx * 0.9, py + 0.85, pz + dz * 0.9, dx, 0, dz)
+
+    -- Key the lookup table by SkiEntityId for O(1) event dispatch
+    self.bullets[eid] = { ent = eid, body = bid, damage = 30, life = 1.4, dx = dx, dz = dz, dead = false }
+end</code></pre></div>
+
+            <h2 id="events">3. Consume <code>engine.physics.get_events()</code></h2>
+            <p>Inside <code>on_update(dt)</code>, read all contact events produced by Jolt this frame. Always check both <code>(layer_a, layer_b)</code> orders because Jolt can report bodies in either slot:</p>
+            <div class="code-block"><pre><code class="language-lua">local events = engine.physics.get_events()
+for _, ev in ipairs(events) do
+    if ev.type == "collision_enter" then
+        local proj_id, other_id, other_layer = nil, nil, nil
+        if ev.layer_a == "projectile" then
+            proj_id, other_id, other_layer = ev.entity_a, ev.entity_b, ev.layer_b
+        elseif ev.layer_b == "projectile" then
+            proj_id, other_id, other_layer = ev.entity_b, ev.entity_a, ev.layer_a
+        end
+
+        local bul = proj_id and self.bullets[proj_id]
+        if bul and not bul.dead then
+            bul.dead = true
+            if other_layer == "enemy" and other_id then
+                self:damage_enemy(other_id, bul.damage, bul.dx * 160, bul.dz * 160)
+            else
+                engine.particles.spawn_smoke(ev.point.x, ev.point.y, ev.point.z, 0.5, "yellow")
+            end
+        end
+    end
+end
+
+-- Clean up expired or impacted bullets (Jolt body detaches automatically)
+for eid, bul in pairs(self.bullets) do
+    bul.life = bul.life - dt
+    if bul.dead or bul.life <= 0.0 then
+        self.bullets[eid] = nil
+        engine.entity.destroy(eid)
+    end
+end</code></pre></div>
+
+            <h2 id="damage-flash">4. Hit-Flash, Knockback &amp; Radial Shockwave</h2>
+            <p>Combine <code>entity.set_tint</code>, <code>physics.apply_impulse</code>, and <code>physics.overlap_sphere</code> for juicy impact feedback:</p>
+            <div class="code-block"><pre><code class="language-lua">function Play:damage_enemy(eid, dmg, kx, kz)
+    local en = self.enemies[eid]
+    if not en then return end
+
+    en.hp = en.hp - dmg
+    en.flash_timer = 0.11
+    engine.entity.set_tint(eid, "white")
+
+    if engine.physics.is_valid(en.body) then
+        engine.physics.apply_impulse(en.body, kx, 2.5, kz)
+    end
+
+    if en.hp <= 0 then
+        local ex, ey, ez = engine.entity.get_position(eid)
+        if ex then
+            engine.particles.spawn_small_explosion(ex, ey + 0.5, ez)
+            engine.camera.add_shake(0.25)
+        end
+        self.enemies[eid] = nil
+        engine.entity.destroy(eid)
+    end
+end
+
+-- Radial blast on "special" (Q / Pad Y)
+function Play:cast_shockwave(px, py, pz)
+    engine.particles.spawn_big_explosion(px, py + 0.5, pz)
+    engine.camera.add_shake(0.55)
+    local near = engine.physics.overlap_sphere(px, py, pz, 8.0, { "enemy", "prop" }, self.player)
+    for _, eid in ipairs(near) do
+        local ex, _, ez = engine.entity.get_position(eid)
+        if ex then
+            local dx, dz = ex - px, ez - pz
+            local d = math.max(0.5, math.sqrt(dx * dx + dz * dz))
+            if self.enemies[eid] then
+                self:damage_enemy(eid, 40, (dx / d) * 260, (dz / d) * 260)
+            else
+                local b = engine.physics.get_body(eid)
+                if b then engine.physics.apply_impulse(b, (dx / d) * 14, 12, (dz / d) * 14) end
+            end
+        end
+    end
+end</code></pre></div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="02_movement_and_physics.html">Tutorial 2: Movement &amp; Jolt Hills</a></span>
+                <span>Next: <a href="04_ui_overlays_and_saves.html">Tutorial 4: UI Overlays &amp; Saves &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.physics — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_physics">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.physics</code></h1>
+            <p class="lead">
+                Multi-threaded 3D rigid-body physics powered by <strong>Jolt Physics v5.5.0</strong>.
+                Supports boxes, spheres, capsules, static triangle meshes, terrain heightfields, 8 collision layers,
+                <code>LinearCast</code> CCD for high-speed projectiles and dashes, contact/trigger events, raycasts, and sphere overlaps.
+            </p>
+
+            <h2 id="body-desc"><code>SkiBodyDesc</code> Table (for <code>attach</code>)</h2>
+            <table>
+                <thead><tr><th>Field</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+                <tbody>
+                <tr><td><code>shape</code></td><td>string</td><td><code>"box"</code></td><td><code>"box"</code> (<code>"cube"</code>), <code>"sphere"</code>, <code>"capsule"</code>, <code>"static_mesh"</code> (<code>"mesh"</code>)</td></tr>
+                <tr><td><code>motion</code></td><td>string</td><td><code>"static"</code></td><td><code>"static"</code>, <code>"kinematic"</code>, <code>"dynamic"</code>, <code>"trigger"</code></td></tr>
+                <tr><td><code>layer</code></td><td><code>SkiPhysicsLayer</code></td><td><code>"default"</code></td><td><code>"default"</code>, <code>"terrain"</code>, <code>"player"</code>, <code>"enemy"</code>, <code>"projectile"</code>, <code>"pickup"</code>, <code>"prop"</code>, <code>"trigger"</code></td></tr>
+                <tr><td><code>half_extents</code></td><td><code>SkiVec3 | number</code></td><td><code>0.5</code></td><td>Box half-sizes along X, Y, Z</td></tr>
+                <tr><td><code>radius</code></td><td><code>number</code></td><td><code>0.5</code></td><td>Sphere or capsule radius</td></tr>
+                <tr><td><code>height</code></td><td><code>number</code></td><td><code>1.8</code></td><td>Capsule total height (must be &ge; <code>2 * radius</code>)</td></tr>
+                <tr><td><code>offset</code></td><td><code>SkiVec3</code></td><td><code>{0,0,0}</code></td><td>Local collider offset relative to entity origin (e.g., <code>{0, height/2, 0}</code> for cylinders)</td></tr>
+                <tr><td><code>mass</code></td><td><code>number</code></td><td><code>0.0</code></td><td>Dynamic body mass in kg (<code>&lt;= 0</code> computes from density)</td></tr>
+                <tr><td><code>friction</code></td><td><code>number</code></td><td><code>0.5</code></td><td>Surface friction (<code>0.0..1.0</code>)</td></tr>
+                <tr><td><code>restitution</code></td><td><code>number</code></td><td><code>0.0</code></td><td>Bounciness (<code>0.0..1.0</code>)</td></tr>
+                <tr><td><code>linear_damping</code> / <code>angular_damping</code></td><td><code>number</code></td><td><code>0.05</code></td><td>Air / spin drag</td></tr>
+                <tr><td><code>gravity_factor</code></td><td><code>number</code></td><td><code>1.0</code> (dyn) / <code>0.0</code></td><td>Set to <code>0.0</code> for weightless projectiles</td></tr>
+                <tr><td><code>is_trigger</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Sensor mode: fires <code>trigger_enter</code>/<code>exit</code> with no physical bounce</td></tr>
+                <tr><td><code>lock_rotation</code></td><td><code>boolean</code></td><td><code>false</code> (dyn)</td><td>Locks rotational DOFs so dynamic characters stay upright</td></tr>
+                <tr><td><code>allow_sleeping</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Set to <code>false</code> for player/enemy bodies driven continuously</td></tr>
+                <tr><td><code>ccd</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Enables Jolt <code>LinearCast</code> continuous collision detection (dynamic bodies only)</td></tr>
+                </tbody>
+            </table>
+
+            <h2 id="world">World, Gravity &amp; Layers</h2>
+
+            <div class="fn-card" id="gravity">
+                <div class="fn-sig">set_gravity(x, y, z) / get_gravity() / sync_terrain() / clear_terrain()</div>
+                <div class="fn-meta"><span class="pill">default gravity: (0, -20, 0)</span></div>
+                <p>Configures world gravity and manages the static Jolt terrain collider.</p>
+            </div>
+
+            <div class="fn-card" id="layers">
+                <div class="fn-sig">set_layer_collision(layer_a, layer_b, can_collide) / can_layers_collide(layer_a, layer_b)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">symmetric matrix</span></div>
+                <p>Controls which object layers collide. By default, all pairs collide except <code>terrain-terrain</code>, <code>projectile-projectile</code>, and <code>pickup</code> (which only collides with <code>player</code> and <code>terrain</code>).</p>
+                <div class="code-block"><pre><code class="language-lua">engine.physics.set_layer_collision("projectile", "player", false)
+engine.physics.set_layer_collision("projectile", "enemy", true)</code></pre></div>
+            </div>
+
+            <h2 id="bodies">Attaching &amp; Controlling Bodies</h2>
+
+            <div class="fn-card" id="attach">
+                <div class="fn-sig">attach(entity_id, desc) / detach(entity_id) / destroy_body(body_id) / is_valid(body_id) / get_body(entity_id)</div>
+                <div class="fn-meta"><span class="pill ret">SkiBodyId | nil</span><span class="pill ret">boolean</span></div>
+                <p>Attaches a Jolt body to an entity (replacing any previous body). Destroying an entity via <code>engine.entity.destroy()</code> automatically destroys its attached body.</p>
+                <div class="code-block"><pre><code class="language-lua">-- High-speed CCD projectile that never tunnels through thin walls or enemies
+local b = engine.physics.attach(bullet_ent, {
+    shape = "sphere",
+    motion = "dynamic",
+    layer = "projectile",
+    radius = 0.2,
+    gravity_factor = 0.0,
+    linear_damping = 0.0,
+    allow_sleeping = false,
+    ccd = true
+})
+engine.physics.set_velocity(b, dx * 65.0, 0.0, dz * 65.0)</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="kinematics">
+                <div class="fn-sig">set_position / get_position / set_rotation / set_velocity / get_velocity / set_angular_velocity / apply_impulse / apply_force</div>
+                <div class="fn-meta"><span class="pill ret">boolean / x, y, z</span></div>
+                <p>Moves or applies momentum to rigid bodies. For responsive characters that still push crates and climb slopes, drive a <code>dynamic</code> body via <code>set_velocity(body, vx, vy, vz)</code> inside <code>on_fixed_update</code> while preserving Jolt's vertical <code>vy</code>.</p>
+                <div class="code-block"><pre><code class="language-lua">function Play:on_fixed_update(fdt)
+    local _, vy, _ = engine.physics.get_velocity(self.player_body)
+    engine.physics.set_velocity(self.player_body, vx, vy or 0.0, vz)
+end</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="ccd-props">
+                <div class="fn-sig">set_ccd(body_id, enabled) / get_ccd(body_id) / set_layer(body_id, layer) / set_gravity_factor(body_id, factor)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Toggles Jolt <code>LinearCast</code> CCD at runtime (e.g., turn on only during a high-speed dash), changes object layer, or adjusts per-body gravity scale.</p>
+            </div>
+
+            <h2 id="events-queries">Events, Spatial Queries &amp; Stats</h2>
+
+            <div class="fn-card" id="events">
+                <div class="fn-sig">engine.physics.get_events() / clear_events()</div>
+                <div class="fn-meta"><span class="pill ret">SkiPhysicsEvent[]</span><span class="pill">read inside on_update()</span></div>
+                <p>Returns all contact and trigger events emitted during the current frame's Jolt step(s). Each entry has <code>{ type, entity_a, entity_b, layer_a, layer_b, point = {x,y,z}, normal = {x,y,z} }</code> where <code>type</code> is <code>"collision_enter"</code>, <code>"collision_exit"</code>, <code>"trigger_enter"</code>, or <code>"trigger_exit"</code>.</p>
+                <div class="code-block"><pre><code class="language-lua">for _, ev in ipairs(engine.physics.get_events()) do
+    if ev.type == "collision_enter" then
+        if ev.layer_a == "projectile" and ev.layer_b == "enemy" then
+            self:on_hit(ev.entity_a, ev.entity_b, ev.point)
+        elseif ev.layer_b == "projectile" and ev.layer_a == "enemy" then
+            self:on_hit(ev.entity_b, ev.entity_a, ev.point)
+        end
+    end
+end</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="raycast">
+                <div class="fn-sig">engine.physics.raycast(ox, oy, oz, dx, dy, dz [, max_dist [, layer_mask [, ignore_entity]]])</div>
+                <div class="fn-meta"><span class="pill ret">SkiRaycastHit | nil</span><span class="pill">max_dist default: 200.0</span></div>
+                <p>Closest-hit 3D narrow-phase raycast returning <code>{ entity, body, layer, hit_terrain, distance, x, y, z, nx, ny, nz }</code> or <code>nil</code> if nothing was hit.</p>
+                <div class="code-block"><pre><code class="language-lua">local hit = engine.physics.raycast(px, py + 1.0, pz, aim_x, 0, aim_z, 40.0, { "enemy", "default" }, self.player)
+if hit and hit.layer == "enemy" then
+    engine.log("Line of sight to enemy", hit.entity, "dist =", hit.distance)
+end</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="overlap">
+                <div class="fn-sig">engine.physics.overlap_sphere(cx, cy, cz, radius [, layer_mask [, ignore_entity [, max_results]]])</div>
+                <div class="fn-meta"><span class="pill ret">SkiEntityId[]</span><span class="pill">default max: 64 (cap 256)</span></div>
+                <p>Returns all unique entities intersecting a 3D sphere—ideal for explosions, melee cleave, shockwave dashes, and orbital blades.</p>
+                <div class="code-block"><pre><code class="language-lua">local targets = engine.physics.overlap_sphere(px, py, pz, 7.5, { "enemy", "prop" }, self.player)
+for _, eid in ipairs(targets) do
+    local b = engine.physics.get_body(eid)
+    if b then engine.physics.apply_impulse(b, 0, 10, 0) end
+end</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="stats">
+                <div class="fn-sig">engine.physics.stats()</div>
+                <div class="fn-meta"><span class="pill ret">SkiPhysicsStats</span></div>
+                <p>Returns <code>{ total_bodies, active_bodies, event_count, dropped_events, has_terrain_body, last_step_ms }</code>.</p>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="camera.html">engine.camera</a></span>
+                <span>Next: <a href="env.html">engine.env &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

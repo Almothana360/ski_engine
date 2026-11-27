@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tutorial 1: First 3D Scene — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="tut_01">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1>Tutorial 1: Your First 3D Scene</h1>
+            <p class="lead">
+                Create a minimal playable game folder from scratch with <code>conf.lua</code>, <code>main.lua</code>,
+                procedural rolling hills, a cel-shaded hero mesh, a top-down camera, and live hot-reload.
+            </p>
+
+            <h2 id="step-1">1. Create the Folder Layout</h2>
+            <p>Inside your repository's <code>games/</code> directory, create three files:</p>
+            <div class="code-block"><pre><code>games/my_arena/
+├── conf.lua
+├── main.lua
+└── scenes/
+    └── play.lua</code></pre></div>
+
+            <h2 id="step-2">2. Configure <code>conf.lua</code></h2>
+            <p><code>conf.lua</code> runs before the window opens and defines your display and fixed-step defaults:</p>
+            <div class="code-block"><pre><code class="language-lua">return {
+    title = "My First Ski Arena",
+    entry = "main.lua",
+    width = 1280,
+    height = 720,
+    target_fps = 144,
+    fixed_hz = 60,
+    shadow_resolution = 2048,
+    msaa = true,
+    resizable = true,
+    show_fps = true,
+}</code></pre></div>
+
+            <h2 id="step-3">3. Register Scenes in <code>main.lua</code></h2>
+            <p><code>main.lua</code> is the thin entry point that registers your scene scripts and loads the starting scene:</p>
+            <div class="code-block"><pre><code class="language-lua">engine.log("Booting My First Ski Arena on Ski Engine v" .. engine.version)
+
+engine.scene.register("play", "scenes/play.lua")
+engine.scene.load("play")</code></pre></div>
+
+            <h2 id="step-4">4. Build <code>scenes/play.lua</code></h2>
+            <p>Set up lighting, inverted-hull outlines, procedural hills, a primitive cylinder hero, and a damped top-down camera inside <code>on_enter()</code>:</p>
+            <div class="code-block"><pre><code class="language-lua">---@type SkiScene
+local Play = {}
+
+function Play:on_enter()
+    -- 1. Lighting &amp; cel-shaded outline look
+    engine.env.apply_preset("day")
+    engine.env.set_style("clean_cel")
+    engine.env.set_outline(true, 0.0025, { 0.08, 0.09, 0.14 })
+
+    -- 2. Procedural hills synced automatically to Jolt Physics
+    engine.terrain.create_hills(48, 80, 3.0, 80, 0, "green", true)
+
+    -- 3. Generate a cached primitive mesh &amp; spawn the hero on the hill surface
+    self.hero_mesh = engine.assets.load_primitive("cylinder", {
+        radius = 0.48,
+        height = 1.45,
+        slices = 18
+    })
+    local start_y = engine.terrain.get_height(0, 0)
+    self.player = engine.entity.spawn({
+        model = self.hero_mesh,
+        position = { 0, start_y, 0 },
+        tint = "skyblue",
+        tag = 1
+    })
+
+    -- 4. Configure top-down camera tracking the hero
+    engine.camera.set_mode("topdown")
+    engine.camera.set_topdown({
+        distance = 18.0,
+        pitch_deg = 50.0,
+        follow_damping = 8.0
+    })
+    engine.camera.follow_entity(self.player, true)
+
+    self.elapsed = 0.0
+    self.ci_ticks = 0
+end
+
+function Play:on_update(dt)
+    self.elapsed = self.elapsed + dt
+
+    -- Clean auto-exit so this game passes --headless CI checks
+    if engine.headless then
+        self.ci_ticks = self.ci_ticks + 1
+        if self.ci_ticks >= 30 then
+            engine.scene.quit()
+        end
+        return
+    end
+
+    -- Gently spin the hero so you can see the toon shading &amp; shadow move
+    engine.entity.set_rotation(self.player, 0, self.elapsed * 60.0, 0)
+end
+
+function Play:on_draw_ui()
+    local hud = engine.ui.anchor_rect("top_left", 16, 46, 310, 74)
+    engine.ui.panel(hud)
+    engine.ui.label("MY FIRST SKI ARENA", hud.x + 14, hud.y + 12, 18, "gold", "left")
+    engine.ui.label(string.format("Entities: %d  |  Time: %.1fs", engine.entity.count(), self.elapsed),
+        hud.x + 14, hud.y + 42, 14, "white", "left")
+end
+
+return Play</code></pre></div>
+
+            <h2 id="step-5">5. Run &amp; Test Live Hot-Reload</h2>
+            <div class="code-block"><pre><code class="language-powershell"># Launch in windowed dev mode
+.\cmake-build-debug\ski.exe games\my_arena
+
+# Verify headless CI mode (must exit 0)
+.\cmake-build-debug\ski.exe --headless games\my_arena; echo "Exit code: $LASTEXITCODE"</code></pre></div>
+
+            <div class="callout tip">
+                <div class="callout-title">Try Live Hot-Reload</div>
+                While the window is open, change <code>engine.env.apply_preset("day")</code> to <code>"sunset"</code> and save <code>scenes/play.lua</code>. Ski Engine detects the file change automatically and reloads the scene in under a second (or press <kbd>F6</kbd> anytime).
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="../guide/packaging.html">Shipping &amp; Packaging</a></span>
+                <span>Next: <a href="02_movement_and_physics.html">Tutorial 2: Movement &amp; Jolt Hills &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

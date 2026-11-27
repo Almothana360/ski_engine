@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.entity — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_entity">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.entity</code></h1>
+            <p class="lead">
+                Contiguous generational pool of up to <strong>4,096</strong> 3D world entities supporting cached models,
+                per-entity toon finishes, skeletal animations, category tags, deferred destruction, and automatic Jolt body detachment.
+            </p>
+
+            <h2 id="spawn-desc"><code>SkiEntitySpawnDesc</code> Table</h2>
+            <table>
+                <thead><tr><th>Field</th><th>Type</th><th>Default</th><th>Notes</th></tr></thead>
+                <tbody>
+                <tr><td><code>model</code></td><td><code>SkiAssetId</code></td><td><code>nil</code></td><td>Cached model or primitive from <code>engine.assets</code></td></tr>
+                <tr><td><code>position</code></td><td><code>SkiVec3</code></td><td><code>{0, 0, 0}</code></td><td>World-space position</td></tr>
+                <tr><td><code>rotation</code></td><td><code>SkiVec3</code></td><td><code>{0, 0, 0}</code></td><td>Euler degrees <code>(pitch, yaw, roll)</code></td></tr>
+                <tr><td><code>scale</code></td><td><code>SkiVec3 | number</code></td><td><code>{1, 1, 1}</code></td><td>Uniform scalar or per-axis table</td></tr>
+                <tr><td><code>tint</code></td><td><code>SkiColor</code></td><td><code>"white"</code></td><td>Albedo tint multiplier</td></tr>
+                <tr><td><code>spec_strength</code></td><td><code>number</code></td><td><code>0.24</code></td><td>Toon specular highlight intensity</td></tr>
+                <tr><td><code>spec_shininess</code></td><td><code>number</code></td><td><code>96.0</code></td><td>Specular tightness exponent</td></tr>
+                <tr><td><code>rim_strength</code></td><td><code>number</code></td><td><code>0.22</code></td><td>Fresnel rim-light intensity</td></tr>
+                <tr><td><code>tag</code></td><td><code>integer</code></td><td><code>0</code></td><td>Gameplay category integer for <code>find_by_tag</code></td></tr>
+                <tr><td><code>visible</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Include in toon render pass</td></tr>
+                <tr><td><code>cast_shadow</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Include in directional shadow map</td></tr>
+                <tr><td><code>outline</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Include in inverted-hull ink outline pass</td></tr>
+                <tr><td><code>persistent</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Survives full <code>engine.scene.load()</code> switches</td></tr>
+                </tbody>
+            </table>
+
+            <h2 id="lifecycle">Lifecycle &amp; Queries</h2>
+
+            <div class="fn-card" id="spawn">
+                <div class="fn-sig">engine.entity.spawn([desc_or_model])</div>
+                <div class="fn-meta"><span class="pill ret">SkiEntityId | nil</span><span class="pill">max 4096 active</span></div>
+                <p>Spawns a new entity from a descriptor table or directly from a <code>SkiAssetId</code> model handle. Pass nothing to spawn an invisible logic/anchor entity.</p>
+                <div class="code-block"><pre><code class="language-lua">local mesh = engine.assets.load_primitive("cylinder", { radius = 0.45, height = 1.4, slices = 18 })
+local player = engine.entity.spawn({
+    model = mesh,
+    position = { 0, 1.0, 0 },
+    tint = "skyblue",
+    tag = 1
+})</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="destroy">
+                <div class="fn-sig">engine.entity.destroy(id) / is_valid(id) / count()</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill ret">integer</span><span class="pill">deferred removal</span></div>
+                <p><code>destroy(id)</code> immediately marks the entity invalid (so <code>is_valid</code> returns <code>false</code> right away) and queues actual slot recycling and Jolt body detachment for the end of the frame.</p>
+            </div>
+
+            <h2 id="transforms">Transforms &amp; Bounds</h2>
+
+            <div class="fn-card" id="position">
+                <div class="fn-sig">set_position(id, x, y, z) / get_position(id)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill ret">x, y, z | nil</span></div>
+                <p>Reads or sets world-space coordinates. Any script-side edits are synced into Jolt automatically before the next physics step.</p>
+            </div>
+
+            <div class="fn-card" id="rotation">
+                <div class="fn-sig">set_rotation(id, pitch_deg, yaw_deg, roll_deg) / get_rotation(id)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill ret">pitch, yaw, roll | nil</span></div>
+                <p>Reads or sets Euler orientation in degrees. Works cleanly for visual facing even when an attached Jolt dynamic body has <code>lock_rotation = true</code>.</p>
+            </div>
+
+            <div class="fn-card" id="scale">
+                <div class="fn-sig">set_scale(id, sx [, sy [, sz]]) / get_scale(id)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill ret">sx, sy, sz | nil</span></div>
+                <p>Sets uniform scale (if only <code>sx</code> is provided) or non-uniform scale.</p>
+            </div>
+
+            <div class="fn-card" id="bounds">
+                <div class="fn-sig">engine.entity.get_bounds(id)</div>
+                <div class="fn-meta"><span class="pill ret">min_x, min_y, min_z, max_x, max_y, max_z | nil</span></div>
+                <p>Returns the entity's transformed world-space axis-aligned bounding box derived from its model's local bounds.</p>
+            </div>
+
+            <h2 id="appearance">Appearance, Flags &amp; Models</h2>
+
+            <div class="fn-card" id="tint">
+                <div class="fn-sig">set_tint(id, color_or_r [, g, b [, a]]) / get_tint(id)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill ret">r, g, b, a | nil</span></div>
+                <p>Changes the entity's tint (great for white hit-flash feedback when enemies take damage).</p>
+                <div class="code-block"><pre><code class="language-lua">engine.entity.set_tint(enemy_id, "white")
+-- Or RGBA bytes:
+engine.entity.set_tint(enemy_id, 255, 90, 90, 255)</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="finish">
+                <div class="fn-sig">set_material_finish(id, spec_strength, spec_shininess, rim_strength)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Adjusts per-entity toon specular and Fresnel rim intensity (for glossy armor, matte stone, or glowing pickups).</p>
+            </div>
+
+            <div class="fn-card" id="visibility-flags">
+                <div class="fn-sig">set_visible(id, bool) / set_persistent(id, bool) / set_flags(id, bits) / get_flags(id)</div>
+                <div class="fn-meta"><span class="pill ret">boolean / integer</span></div>
+                <p>Toggles visibility, scene persistence, or raw bitflags (<code>1=VISIBLE</code>, <code>2=CAST_SHADOW</code>, <code>4=OUTLINE</code>, <code>8=PERSISTENT</code>, <code>16=ANIM_PLAYING</code>, <code>32=ANIM_LOOP</code>).</p>
+            </div>
+
+            <div class="fn-card" id="model-swap">
+                <div class="fn-sig">set_model(id, model_id) / get_model(id)</div>
+                <div class="fn-meta"><span class="pill ret">boolean / SkiAssetId | nil</span></div>
+                <p>Swaps or clears the cached 3D model attached to an entity at runtime.</p>
+            </div>
+
+            <h2 id="anim-tags">Skeletal Animation &amp; Tags</h2>
+
+            <div class="fn-card" id="anim">
+                <div class="fn-sig">play_anim(id, anim_index [, loop [, fps]]) / stop_anim(id)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">loop default: true</span><span class="pill">fps default: 30.0</span></div>
+                <p>Plays a 0-based animation clip on a rigged model loaded with <code>load_animations = true</code>. Frames advance automatically every frame unless the world is paused.</p>
+                <div class="code-block"><pre><code class="language-lua">if engine.assets.model_anim_count(hero_mesh) > 1 then
+    engine.entity.play_anim(player, 1, true, 30.0) -- run cycle
+end</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="tags">
+                <div class="fn-sig">set_tag(id, tag) / get_tag(id) / find_by_tag(tag)</div>
+                <div class="fn-meta"><span class="pill ret">SkiEntityId[]</span></div>
+                <p>Assigns an integer category tag and collects all active entities sharing that tag into a Lua array.</p>
+                <div class="code-block"><pre><code class="language-lua">local TAG_ENEMY = 2
+local enemies = engine.entity.find_by_tag(TAG_ENEMY)
+engine.log("Active enemies:", #enemies)</code></pre></div>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="assets.html">engine.assets</a></span>
+                <span>Next: <a href="terrain.html">engine.terrain &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

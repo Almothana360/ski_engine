@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lua API Reference &amp; Shared Types — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_index">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1>Lua API Reference &amp; Shared Types</h1>
+            <p class="lead">
+                All Ski Engine runtime APIs live under the global <code>engine</code> table in Lua 5.4.
+                This page documents root globals, handle semantics, and shared value formats accepted across modules.
+            </p>
+
+            <h2 id="globals">Root <code>engine</code> Globals</h2>
+
+            <div class="fn-card">
+                <div class="fn-sig">engine.version</div>
+                <div class="fn-meta"><span class="pill ret">string</span><span class="pill">read-only</span></div>
+                <p>Semantic version string of the running Ski Engine binary (for example, <code>"0.1.0"</code>).</p>
+            </div>
+
+            <div class="fn-card">
+                <div class="fn-sig">engine.headless</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">read-only</span></div>
+                <p><code>true</code> when launched with <code>--headless</code> (or <code>headless = true</code> in <code>conf.lua</code>). Use this to bypass menus or auto-exit after verifying CI ticks.</p>
+            </div>
+
+            <div class="fn-card">
+                <div class="fn-sig">engine.log(...)</div>
+                <div class="fn-meta"><span class="pill">variadic</span></div>
+                <p>Formats any number of values and writes an info line to the Ski Engine log output.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.log("Ski Engine v" .. engine.version, "headless =", engine.headless)</code></pre></div>
+            </div>
+
+            <h2 id="handles">Generational Handles</h2>
+            <p>Engine objects are never exposed as raw pointers. Functions return packed 32-bit integer handles (<code>SkiAssetId</code>, <code>SkiEntityId</code>, <code>SkiBodyId</code>, <code>SkiSoundId</code>, <code>SkiLoopId</code>) containing a slot index and generation counter:</p>
+            <ul>
+                <li>Failed creation calls return <code>nil</code> (never <code>0</code>).</li>
+                <li>Passing a destroyed or stale handle to any API safely returns <code>false</code> or <code>nil</code> instead of crashing.</li>
+                <li>Handles are safe to use as Lua table keys (e.g., <code>self.enemies[entity_id] = data</code>).</li>
+            </ul>
+
+            <h2 id="shared-types">Shared Value Types</h2>
+
+            <h3 id="type-vec3"><code>SkiVec3</code></h3>
+            <p>Accepted by position, rotation, scale, offset, and velocity fields. Both array-style and named-key tables work:</p>
+            <div class="code-block"><pre><code class="language-lua">{ 0, 2.5, -4 }               -- array form [1]=x, [2]=y, [3]=z
+{ x = 0, y = 2.5, z = -4 }   -- named form (omitted fields default to 0)</code></pre></div>
+
+            <h3 id="type-color"><code>SkiColor</code> &amp; <code>SkiRgb01</code></h3>
+            <p>UI, entity tint, terrain, and particle APIs accept named color strings or RGBA byte tables (<code>0..255</code>). Environment lighting setters (<code>SkiRgb01</code>) accept either normalized floats (<code>0..1</code>), <code>0..255</code> bytes, or named colors.</p>
+            <table>
+                <thead>
+                <tr><th>Format</th><th>Examples</th></tr>
+                </thead>
+                <tbody>
+                <tr>
+                    <td>Named colors</td>
+                    <td><code>"white"</code>, <code>"black"</code>, <code>"red"</code>, <code>"green"</code>, <code>"blue"</code>, <code>"yellow"</code>, <code>"gold"</code>, <code>"orange"</code>, <code>"purple"</code>, <code>"magenta"</code>, <code>"skyblue"</code>, <code>"gray"</code>, <code>"lime"</code>, <code>"blank"</code></td>
+                </tr>
+                <tr>
+                    <td>Table RGBA (<code>0..255</code>)</td>
+                    <td><code>{ 255, 180, 40 }</code>, <code>{ 255, 180, 40, 200 }</code>, <code>{ r = 255, g = 180, b = 40, a = 200 }</code></td>
+                </tr>
+                <tr>
+                    <td>Normalized RGB (<code>SkiRgb01</code>)</td>
+                    <td><code>{ 0.08, 0.09, 0.14 }</code>, <code>{ r = 1.0, g = 0.85, b = 0.65 }</code></td>
+                </tr>
+                </tbody>
+            </table>
+
+            <h3 id="type-rect"><code>SkiRectInput</code></h3>
+            <p>Used by all <code>engine.ui.*</code> widgets. Coordinates are in virtual 720p pixels:</p>
+            <div class="code-block"><pre><code class="language-lua">{ x = 16, y = 16, w = 280, h = 48 }         -- standard SkiRect (returned by anchor_rect)
+{ x = 16, y = 16, width = 280, height = 48 } -- long keys
+{ 16, 16, 280, 48 }                          -- positional array</code></pre></div>
+
+            <h3 id="type-scope"><code>SkiScope</code></h3>
+            <p>Controls whether an asset or sound is automatically unloaded on full scene switches (<code>engine.scene.load</code>):</p>
+            <ul>
+                <li><code>"scene"</code> *(default)* — automatically unloaded when leaving the current base scene.</li>
+                <li><code>"persistent"</code> — survives scene transitions until explicitly unloaded or full <code>F6</code> hot-reload.</li>
+            </ul>
+
+            <h3 id="type-layers"><code>SkiPhysicsLayer</code> &amp; <code>SkiLayerMask</code></h3>
+            <p>Built-in collision layers: <code>"default"</code>, <code>"terrain"</code>, <code>"player"</code>, <code>"enemy"</code>, <code>"projectile"</code>, <code>"pickup"</code>, <code>"prop"</code>, <code>"trigger"</code>. Spatial queries (<code>raycast</code>, <code>overlap_sphere</code>) accept <code>nil</code>/<code>"all"</code>, a single layer name, or a list such as <code>{ "enemy", "prop" }</code>.</p>
+
+            <h2 id="modules">All Modules</h2>
+            <div class="card-grid">
+                <a class="card" href="scene.html"><h3>engine.scene</h3><p>Scene registry, transitions, overlays, pause, quit.</p></a>
+                <a class="card" href="input.html"><h3>engine.input</h3><p>Action bindings, sticks, triggers, cursor world hit.</p></a>
+                <a class="card" href="audio.html"><h3>engine.audio</h3><p>2D/3D SFX voices, loops, streaming music crossfade.</p></a>
+                <a class="card" href="storage.html"><h3>engine.storage</h3><p>Sandboxed text and JSON saves inside <code>saves/</code>.</p></a>
+                <a class="card" href="time.html"><h3>engine.time</h3><p>Scaled/unscaled clocks, fixed dt, slow-mo scale.</p></a>
+                <a class="card" href="assets.html"><h3>engine.assets</h3><p>Models, primitives, textures, UTF-8 fonts, scopes.</p></a>
+                <a class="card" href="entity.html"><h3>engine.entity</h3><p>Spawn, transforms, tints, animations, tags.</p></a>
+                <a class="card" href="terrain.html"><h3>engine.terrain</h3><p>Flat planes, heightmaps, hills, CPU height/raycast.</p></a>
+                <a class="card" href="camera.html"><h3>engine.camera</h3><p>Top-down follow, orbital, free, fixed, planar basis.</p></a>
+                <a class="card" href="physics.html"><h3>engine.physics</h3><p>Jolt bodies, CCD, impulses, events, spatial queries.</p></a>
+                <a class="card" href="env.html"><h3>engine.env</h3><p>Presets, sun, sky, fog, cel styles, ink outlines.</p></a>
+                <a class="card" href="particles.html"><h3>engine.particles</h3><p>Explosions, smoke, wind/leaves, speed lines, SFX.</p></a>
+                <a class="card" href="ui.html"><h3>engine.ui</h3><p>Virtual 720p panels, 9-slice, bars, buttons, cards.</p></a>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="../index.html">Overview</a></span>
+                <span>Next: <a href="scene.html">engine.scene &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.input — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_input">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.input</code></h1>
+            <p class="lead">
+                Unified keyboard, mouse, and gamepad input system featuring named action maps, radial stick deadzones,
+                world-space mouse picking rays, automatic device detection, and repeating UI navigation pulses.
+            </p>
+
+            <h2 id="defaults">Default Actions &amp; Binding Tokens</h2>
+            <table>
+                <thead><tr><th>Default Action</th><th>Built-In Bindings</th></tr></thead>
+                <tbody>
+                <tr><td><code>confirm</code></td><td><code>pad_a</code>, <code>key_enter</code>, <code>key_space</code></td></tr>
+                <tr><td><code>cancel</code></td><td><code>pad_b</code>, <code>key_escape</code>, <code>key_backspace</code></td></tr>
+                <tr><td><code>pause</code></td><td><code>pad_start</code>, <code>key_escape</code>, <code>key_p</code></td></tr>
+                <tr><td><code>fire</code></td><td><code>pad_rt</code>, <code>pad_rb</code>, <code>mouse_left</code></td></tr>
+                <tr><td><code>alt_fire</code></td><td><code>pad_lt</code>, <code>pad_lb</code>, <code>mouse_right</code></td></tr>
+                <tr><td><code>dash</code></td><td><code>pad_a</code>, <code>key_space</code>, <code>key_left_shift</code></td></tr>
+                <tr><td><code>interact</code></td><td><code>pad_x</code>, <code>key_e</code></td></tr>
+                <tr><td><code>special</code></td><td><code>pad_y</code>, <code>key_q</code></td></tr>
+                </tbody>
+            </table>
+
+            <p><strong>Supported token strings</strong> (case-insensitive) for <code>engine.input.bind(action, token)</code>:</p>
+            <ul>
+                <li><strong>Keyboard:</strong> <code>key_a</code>..<code>key_z</code>, <code>key_0</code>..<code>key_9</code>, <code>key_space</code>, <code>key_enter</code>, <code>key_escape</code>, <code>key_tab</code>, <code>key_backspace</code>, <code>key_left_shift</code>, <code>key_right_shift</code>, <code>key_left_ctrl</code>, <code>key_up</code>, <code>key_down</code>, <code>key_left</code>, <code>key_right</code>, <code>key_f1</code>..<code>key_f4</code>.</li>
+                <li><strong>Mouse:</strong> <code>mouse_left</code>, <code>mouse_right</code>, <code>mouse_middle</code>.</li>
+                <li><strong>Gamepad:</strong> <code>pad_a</code>/<code>pad_cross</code>, <code>pad_b</code>/<code>pad_circle</code>, <code>pad_x</code>/<code>pad_square</code>, <code>pad_y</code>/<code>pad_triangle</code>, <code>pad_lb</code>/<code>pad_l1</code>, <code>pad_rb</code>/<code>pad_r1</code>, <code>pad_lt</code>/<code>pad_l2</code>, <code>pad_rt</code>/<code>pad_r2</code>, <code>pad_start</code>/<code>pad_menu</code>, <code>pad_select</code>/<code>pad_back</code>, <code>pad_l3</code>, <code>pad_r3</code>, <code>pad_dpad_up</code>/<code>down</code>/<code>left</code>/<code>right</code>.</li>
+            </ul>
+
+            <h2 id="actions">Action Queries &amp; Rebinding</h2>
+
+            <div class="fn-card" id="action-state">
+                <div class="fn-sig">engine.input.is_down(action) / is_pressed(action) / is_released(action)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p><code>is_down</code> is true every frame the action is held; <code>is_pressed</code> fires only on the rising edge; <code>is_released</code> fires only on the falling edge.</p>
+                <div class="code-block"><pre><code class="language-lua">if engine.input.is_pressed("dash") then
+    self:start_dash()
+end</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="bind">
+                <div class="fn-sig">engine.input.bind(action, token) / clear_action(action)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">max 48 actions, 6 bindings each</span></div>
+                <p>Creates or appends a binding token to <code>action</code>. Call <code>clear_action(action)</code> before rebinding from scratch.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.input.clear_action("boom")
+engine.input.bind("boom", "key_space")
+engine.input.bind("boom", "pad_a")</code></pre></div>
+            </div>
+
+            <h2 id="sticks">Sticks &amp; Triggers</h2>
+
+            <div class="fn-card" id="move">
+                <div class="fn-sig">engine.input.move()</div>
+                <div class="fn-meta"><span class="pill ret">number x, number y</span><span class="pill">range [-1..1]</span></div>
+                <p>Unified movement vector combining Left Analog Stick, D-Pad, and WASD/Arrow keys. <strong>Y is screen-space: Up = <code>-1</code>, Down = <code>+1</code></strong>.</p>
+                <div class="code-block"><pre><code class="language-lua">local mx, my = engine.input.move()
+if mx ~= 0 or my ~= 0 then
+    local rx, rz, fx, fz = engine.camera.planar_basis()
+    local vx = rx * mx - fx * my
+    local vz = rz * mx - fz * my
+end</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="aim">
+                <div class="fn-sig">engine.input.aim()</div>
+                <div class="fn-meta"><span class="pill ret">number x, number y</span><span class="pill">range [-1..1]</span></div>
+                <p>Right analog stick aim vector with radial deadzone applied.</p>
+            </div>
+
+            <div class="fn-card" id="triggers">
+                <div class="fn-sig">engine.input.triggers()</div>
+                <div class="fn-meta"><span class="pill ret">number left_trigger, number right_trigger</span><span class="pill">range [0..1]</span></div>
+                <p>Returns normalized analog trigger pressures with automatic GLFW zero-calibration protection.</p>
+            </div>
+
+            <h2 id="mouse">Mouse &amp; World Picking</h2>
+
+            <div class="fn-card" id="mouse-pos">
+                <div class="fn-sig">engine.input.mouse_pos() / mouse_delta() / mouse_wheel()</div>
+                <div class="fn-meta"><span class="pill ret">number x, number y</span><span class="pill ret">number wheel</span></div>
+                <p>Window-space pointer coordinates, per-frame delta, and scroll-wheel movement.</p>
+            </div>
+
+            <div class="fn-card" id="mouse-world">
+                <div class="fn-sig">engine.input.mouse_world()</div>
+                <div class="fn-meta"><span class="pill ret">number x, number y, number z, boolean has_hit</span></div>
+                <p>World-space intersection of the cursor ray against the loaded terrain (or fallback horizontal plane).</p>
+                <div class="code-block"><pre><code class="language-lua">local wx, wy, wz, hit = engine.input.mouse_world()
+if hit then
+    local dx, dz = wx - px, wz - pz
+    self.aim_yaw = math.deg(math.atan(dx, dz))
+end</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="cursor-lock">
+                <div class="fn-sig">engine.input.set_cursor_locked(locked) / is_cursor_locked()</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Locks or unlocks the OS mouse cursor for free-look / FPS camera modes.</p>
+            </div>
+
+            <h2 id="device">Device, Deadzone &amp; UI Navigation</h2>
+
+            <div class="fn-card" id="device-info">
+                <div class="fn-sig">engine.input.device() / is_gamepad_connected() / gamepad_name() / set_deadzone(dz)</div>
+                <div class="fn-meta"><span class="pill ret">"keyboard_mouse" | "gamepad" | "none"</span></div>
+                <p>Queries the most recently used input device (ideal for switching HUD prompts), checks gamepad status, or sets radial stick deadzone (clamped to <code>0.02..0.85</code>, default <code>0.18</code>).</p>
+            </div>
+
+            <div class="fn-card" id="nav">
+                <div class="fn-sig">engine.input.nav_up() / nav_down() / nav_left() / nav_right()</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Auto-repeating directional pulses driven by D-Pad, Left Stick, and Arrow/WASD keys for custom menus.</p>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="scene.html">engine.scene</a></span>
+                <span>Next: <a href="audio.html">engine.audio &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

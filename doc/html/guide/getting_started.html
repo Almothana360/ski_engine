@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Getting Started — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="getting_started">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1>Getting Started</h1>
+            <p class="lead">
+                How to structure a Ski Engine game folder, launch it from the command line, configure
+                <code>conf.lua</code>, and enable full Lua 5.4 autocomplete in your editor.
+            </p>
+
+            <h2 id="project-layout">Game Folder Structure</h2>
+            <p>A Ski Engine game is a plain folder containing a <code>main.lua</code> entry script and an optional <code>conf.lua</code>:</p>
+            <div class="code-block"><pre><code>my_game/
+├── conf.lua          # Optional pre-window display &amp; simulation config
+├── main.lua          # Boot script: registers scenes and loads the first scene
+├── shared/           # Shared Lua modules loaded via require("shared.state")
+├── scenes/           # Scene modules (title.lua, play.lua, pause.lua, ...)
+├── assets/           # Models (.glb/.obj), textures (.png), fonts (.ttf), audio (.ogg/.wav)
+├── shaders/          # Optional per-game GLSL overrides (toon.fs, outline.vs, ...)
+└── saves/            # Auto-created sandboxed directory for engine.storage.*</code></pre></div>
+
+            <h2 id="cli">Running Games &amp; CLI Flags</h2>
+            <p>Pass a game folder path (or a specific <code>.lua</code> file) to <code>ski.exe</code>:</p>
+            <div class="code-block"><pre><code class="language-powershell"># Launch a game in windowed dev mode
+.\cmake-build-debug\ski.exe games\ski_survivors
+
+# Override window size and frame rate cap
+.\cmake-build-debug\ski.exe --width 1920 --height 1080 --fps 144 games\ski_survivors
+
+# Headless CI verification of a game (no window, GPU, or audio required)
+.\cmake-build-debug\ski.exe --headless games\ski_survivors
+
+# Run built-in engine self-tests (no game folder argument)
+.\cmake-build-debug\ski.exe --headless</code></pre></div>
+
+            <table>
+                <thead>
+                <tr><th>Flag</th><th>Effect</th></tr>
+                </thead>
+                <tbody>
+                <tr><td><code>--headless</code></td><td>Runs without creating a window, OpenGL context, or audio device.</td></tr>
+                <tr><td><code>--width &lt;px&gt;</code></td><td>Overrides window width (clamped to <code>320..7680</code>).</td></tr>
+                <tr><td><code>--height &lt;px&gt;</code></td><td>Overrides window height (clamped to <code>240..4320</code>).</td></tr>
+                <tr><td><code>--fps &lt;n&gt;</code></td><td>Overrides target FPS (<code>0</code> = uncapped, max <code>1000</code>).</td></tr>
+                <tr><td><code>--fullscreen</code></td><td>Starts in fullscreen mode.</td></tr>
+                <tr><td><code>-h</code>, <code>--help</code></td><td>Prints CLI usage and exits immediately.</td></tr>
+                </tbody>
+            </table>
+
+            <div class="callout tip">
+                <div class="callout-title">Precedence Rule</div>
+                Explicit CLI flags always override settings declared in <code>conf.lua</code>.
+            </div>
+
+            <h2 id="conf-lua">Configuring <code>conf.lua</code></h2>
+            <p><code>conf.lua</code> executes in a lightweight sandboxed Lua state <em>before</em> the window opens and must return a plain table. All fields are optional:</p>
+
+            <div class="code-block"><pre><code class="language-lua">return {
+    title = "My Awesome Game",
+    entry = "main.lua",
+    width = 1280,
+    height = 720,
+    target_fps = 144,
+    fixed_hz = 60,
+    shadow_resolution = 2048,
+    fullscreen = false,
+    vsync = true,
+    msaa = true,
+    resizable = true,
+    show_fps = true,
+    ui_reference_height = 720,
+    ui_max_aspect = 16 / 9,
+    headless = false,
+}</code></pre></div>
+
+            <table>
+                <thead>
+                <tr><th>Key</th><th>Type</th><th>Default</th><th>Range / Notes</th></tr>
+                </thead>
+                <tbody>
+                <tr><td><code>title</code></td><td>string</td><td><code>"Ski Engine"</code></td><td>Window title bar text</td></tr>
+                <tr><td><code>entry</code></td><td>string</td><td><code>"main.lua"</code></td><td>Relative entry script inside the game folder</td></tr>
+                <tr><td><code>width</code></td><td>integer</td><td><code>1280</code></td><td><code>320..7680</code></td></tr>
+                <tr><td><code>height</code></td><td>integer</td><td><code>720</code></td><td><code>240..4320</code></td></tr>
+                <tr><td><code>target_fps</code></td><td>integer</td><td><code>60</code></td><td><code>0..1000</code> (<code>0</code> = uncapped)</td></tr>
+                <tr><td><code>fixed_hz</code></td><td>integer</td><td><code>60</code></td><td><code>20..240</code> Hz physics &amp; <code>on_fixed_update</code> rate</td></tr>
+                <tr><td><code>shadow_resolution</code></td><td>integer</td><td><code>2048</code></td><td><code>512..4096</code> shadow map width/height</td></tr>
+                <tr><td><code>fullscreen</code></td><td>boolean</td><td><code>false</code></td><td>Start fullscreen</td></tr>
+                <tr><td><code>vsync</code></td><td>boolean</td><td><code>true</code></td><td>Enable vertical sync hint</td></tr>
+                <tr><td><code>msaa</code></td><td>boolean</td><td><code>true</code></td><td>Enable 4x MSAA anti-aliasing</td></tr>
+                <tr><td><code>resizable</code></td><td>boolean</td><td><code>true</code></td><td>Allow user window resizing</td></tr>
+                <tr><td><code>show_fps</code></td><td>boolean</td><td><code>false</code></td><td>Show compact FPS badge when debug HUD is closed</td></tr>
+                <tr><td><code>ui_reference_height</code></td><td>number</td><td><code>720.0</code></td><td><code>360..2160</code> virtual UI height</td></tr>
+                <tr><td><code>ui_max_aspect</code></td><td>number</td><td><code>1.777</code></td><td><code>1.25..4.0</code> UI aspect reference</td></tr>
+                <tr><td><code>headless</code></td><td>boolean</td><td><code>false</code></td><td>Force headless execution</td></tr>
+                </tbody>
+            </table>
+
+            <h2 id="hotkeys">Built-In Developer Hotkeys</h2>
+            <table>
+                <thead>
+                <tr><th>Key</th><th>Action</th><th>Shipping Build?</th></tr>
+                </thead>
+                <tbody>
+                <tr><td><kbd>F1</kbd></td><td>Save timestamped screenshot</td><td>Enabled</td></tr>
+                <tr><td><kbd>F3</kbd></td><td>Toggle telemetry HUD (FPS, entity/physics/asset stats, gamepad gauges, shadow map)</td><td>Disabled</td></tr>
+                <tr><td><kbd>F4</kbd></td><td>Toggle 3D Jolt collider wireframes &amp; cursor ray marker</td><td>Disabled</td></tr>
+                <tr><td><kbd>F5</kbd></td><td>Hot-reload GLSL shaders without restarting</td><td>Disabled</td></tr>
+                <tr><td><kbd>F6</kbd></td><td>Manual full Lua VM &amp; game hot-reload</td><td>Disabled</td></tr>
+                <tr><td><kbd>F7</kbd></td><td>Toggle automatic hot-reload on <code>.lua</code> file save</td><td>Disabled</td></tr>
+                </tbody>
+            </table>
+
+            <h2 id="sandbox">Lua 5.4 Sandbox</h2>
+            <p>Ski Engine runs Lua 5.4.8 inside a strict sandbox so games remain portable and safe:</p>
+            <ul>
+                <li><strong>Available stdlib:</strong> <code>base</code>, <code>coroutine</code>, <code>table</code>, <code>string</code>, <code>utf8</code>, <code>math</code>, and sandboxed <code>require()</code>.</li>
+                <li><strong>Removed for safety:</strong> <code>io</code>, <code>os</code>, <code>debug</code>, <code>dofile</code>, <code>loadfile</code>, <code>load</code>, and native C DLL searchers.</li>
+                <li><strong>Path confinement:</strong> <code>require()</code> cannot escape the game root (<code>..</code> and absolute paths error); save files via <code>engine.storage.*</code> are strictly confined to <code>saves/</code>.</li>
+            </ul>
+
+            <h2 id="lsp">Editor Autocomplete (LuaLS / EmmyLua)</h2>
+            <p>The repository ships with <code>types/ski_api.lua</code> and <code>.luarc.json</code>. Open the repository root in VS Code (with the <strong>Lua</strong> <code>sumneko.lua</code> extension) or CLion (with EmmyLua) to get instant signature help, color/layer union checks, and sandbox warnings. Annotate your scene tables with <code>---@type SkiScene</code> for hook completion:</p>
+            <div class="code-block"><pre><code class="language-lua">---@type SkiScene
+local Arena = {}
+
+function Arena:on_enter(params)
+    -- Full autocomplete on engine.* and Arena hooks
+end
+
+return Arena</code></pre></div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="../index.html">Overview</a></span>
+                <span>Next: <a href="architecture.html">Scenes &amp; Frame Loop &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

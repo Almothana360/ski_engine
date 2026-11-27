@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tutorial 5: Visuals, VFX &amp; Audio — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="tut_05">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1>Tutorial 5: Toon Visuals, Particles &amp; Spatial Audio</h1>
+            <p class="lead">
+                Customize Ski Engine's cel-shading palette, animate live toon ramps and drifting wind leaves,
+                bind 3D SFX to particles, and smoothly crossfade streaming music tracks across scenes and pause menus.
+            </p>
+
+            <h2 id="visual-look">1. Customizing the Toon &amp; Ink Pipeline</h2>
+            <p>Combine presets, cel style modes, distance fog, custom 4-band toon ramps, and ink outlines inside <code>on_enter()</code>:</p>
+            <div class="code-block"><pre><code class="language-lua">-- Start from a preset, then customize style, fog, and custom 4-band ramp
+engine.env.apply_preset("sunset")
+engine.env.set_style("comic_hatch") -- "clean_cel", "comic_hatch", or "halftone"
+engine.env.set_outline(true, 0.0028, { 0.10, 0.06, 0.12 })
+engine.env.set_fog(true, 40.0, 0.010)
+engine.env.set_clouds(true)
+engine.env.set_shadow_bounds(26.0) -- tighter shadow frustum for crisp arena shadows
+
+-- Hue-shifted warm-highlight / purple-shadow ramp
+engine.env.set_toon_ramp({
+    { 0.34, 0.28, 0.50, 0.28 },
+    { 0.65, 0.56, 0.68, 0.55 },
+    { 0.96, 0.88, 0.82, 0.82 },
+    { 1.00, 0.98, 0.90, 1.00 },
+})</code></pre></div>
+
+            <h2 id="ambient-vfx">2. Ambient Wind, Leaves &amp; Particle SFX Bank</h2>
+            <p>Enable continuous drifting leaves and wire cached SFX into the particle system so explosions and muzzle flashes automatically emit 3D audio:</p>
+            <div class="code-block"><pre><code class="language-lua">engine.particles.set_wind(true, 1.0, 0.0, 0.35, 1.8)
+engine.particles.prewarm_leaves(0, 2.5, 0, 26)
+
+-- Load optional sound effects (safely returns nil if file is missing)
+local sfx_shot = engine.audio.load("assets/sfx/shot.wav", "scene")
+local sfx_pop  = engine.audio.load("assets/sfx/pop.wav",  "scene")
+local sfx_boom = engine.audio.load("assets/sfx/boom.wav", "scene")
+local sfx_wind = engine.audio.load("assets/sfx/wind.ogg", "scene")
+
+engine.particles.bind_sfx({
+    muzzle_flash    = sfx_shot,
+    small_explosion = sfx_pop,
+    big_explosion   = sfx_boom,
+    wind_loop       = sfx_wind
+})</code></pre></div>
+
+            <h2 id="spatial-sfx">3. Playing 3D One-Shots with Pitch Jitter</h2>
+            <p>Use <code>pitch_jitter</code> so rapid repeated hits sound natural rather than robotic:</p>
+            <div class="code-block"><pre><code class="language-lua">if self.sfx_hit then
+    engine.audio.play_3d(self.sfx_hit, ex, ey, ez, {
+        volume = 0.8,
+        pitch = 1.0,
+        pitch_jitter = 0.10,
+        min_dist = 5.0,
+        max_dist = 44.0
+    })
+end</code></pre></div>
+
+            <h2 id="music-crossfade">4. Streaming Music Crossfades &amp; Pause Ducking</h2>
+            <p>Ski Engine's dual-deck streamer handles smooth transitions between title, combat, and boss music without hitching:</p>
+            <div class="code-block"><pre><code class="language-lua">-- In scenes/title.lua on_enter:
+engine.audio.set_music_volume(0.65)
+engine.audio.play_music("assets/music/title_loop.ogg", 1.0, true, 0.8)
+
+-- In scenes/play.lua on_enter (crossfades cleanly from title music over 1.2s):
+engine.audio.play_music("assets/music/arena_action.ogg", 1.0, true, 1.2)
+
+-- When Wave 5 Boss spawns:
+engine.audio.play_music("assets/music/boss_battle.ogg", 1.0, true, 1.5)
+
+-- In scenes/pause.lua on_enter / on_exit:
+function Pause:on_enter()
+    engine.ui.reset_focus()
+    engine.audio.pause_music(true)
+end
+
+function Pause:on_exit()
+    engine.audio.pause_music(false)
+end</code></pre></div>
+
+            <div class="callout tip">
+                <div class="callout-title">Rigged <code>.glb</code> Models &amp; Custom Shaders</div>
+                When you are ready to replace primitives with bespoke art, drop <code>.glb</code> models into <code>assets/models/</code>, load them with <code>engine.assets.load_model("assets/models/hero.glb", { load_animations = true })</code>, and optionally drop modified <code>toon.fs</code> or <code>outline.vs</code> files into your game's <code>shaders/</code> folder to override the engine defaults (press <kbd>F5</kbd> to live-reload shaders).
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="04_ui_overlays_and_saves.html">Tutorial 4: UI Overlays &amp; Saves</a></span>
+                <span>Reference: <a href="../api/index.html">Lua API Reference &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

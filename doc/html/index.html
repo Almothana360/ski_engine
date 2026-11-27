@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ski Engine v0.1.0 Documentation</title>
+    <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body data-root="." data-page="home">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation Navigation"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1>Ski Engine Documentation</h1>
+            <p class="lead">
+                A lightweight, self-contained 3D toon-rendered game engine powered by C99, raylib 5.5,
+                Jolt Physics 5.5, and a sandboxed Lua 5.4 scripting runtime.
+            </p>
+
+            <div class="card-grid">
+                <a class="card" href="guide/getting_started.html">
+                    <h3>Getting Started</h3>
+                    <p>Install, run your first game folder, configure <code>conf.lua</code>, and enable LuaLS autocomplete.</p>
+                </a>
+                <a class="card" href="tutorials/01_first_scene.html">
+                    <h3>Step-by-Step Tutorials</h3>
+                    <p>Build a complete 3D arena game from scratch—terrain, Jolt CCD, combat events, overlays, and audio.</p>
+                </a>
+                <a class="card" href="api/index.html">
+                    <h3>Lua API Reference</h3>
+                    <p>Complete reference for all 13 <code>engine.*</code> modules with parameter specs and copyable examples.</p>
+                </a>
+                <a class="card" href="guide/packaging.html">
+                    <h3>Shipping &amp; Packaging</h3>
+                    <p>Compile optimized console-less builds and package double-clickable portable Windows ZIPs.</p>
+                </a>
+            </div>
+
+            <h2 id="highlights">Engine Highlights</h2>
+            <ul>
+                <li><strong>3D Toon &amp; Ink Pipeline:</strong> Texel-snapped directional shadows, 4-band hue-shifted toon ramps, comic hatch &amp; halftone styles, and smooth inverted-hull ink outlines.</li>
+                <li><strong>Jolt Physics 5.5:</strong> Multi-threaded 3D rigid bodies (boxes, spheres, capsules, static meshes, terrain heightfields), 8 collision layers, <code>LinearCast</code> CCD for fast projectiles/dashes, raycasts, sphere overlaps, and contact events.</li>
+                <li><strong>Live Hot-Reload:</strong> Edit any <code>.lua</code> file and save—Ski Engine resets the sandboxed Lua 5.4 VM cleanly in place and shows full stack tracebacks on screen if a script errors.</li>
+                <li><strong>Unified Input &amp; Virtual 720p UI:</strong> Seamless keyboard/mouse and gamepad switching with built-in focus navigation for pause menus and upgrade cards.</li>
+                <li><strong>3D Spatial SFX &amp; Streaming Music:</strong> Polyphonic 8-voice sound effects with distance attenuation/panning plus a dual-deck crossfading music streamer.</li>
+                <li><strong>Headless CI Verification:</strong> Run any game with <code>--headless</code> without a GPU or audio device to validate gameplay logic automatically before shipping.</li>
+            </ul>
+
+            <h2 id="quick-peek">Quick Taste: Minimal 3D Scene</h2>
+            <p>Every game needs just a <code>main.lua</code> and a scene module. Save this as <code>games/hello/main.lua</code> and run <code>ski.exe games/hello</code>:</p>
+
+            <div class="code-block"><pre><code class="language-lua">local Play = {}
+
+function Play:on_enter()
+    engine.env.apply_preset("day")
+    engine.env.set_outline(true, 0.0025, { 0.08, 0.09, 0.14 })
+    engine.terrain.create_hills(48, 80, 3.0, 80, 0, "green", true)
+
+    local mesh = engine.assets.load_primitive("cube", { width = 1.4, height = 1.4, length = 1.4 })
+    local y = engine.terrain.get_height(0, 0) + 5.0
+    self.box = engine.entity.spawn({ model = mesh, position = { 0, y, 0 }, tint = "gold" })
+    engine.physics.attach(self.box, { shape = "box", motion = "dynamic", half_extents = 0.7, restitution = 0.35 })
+
+    engine.camera.set_mode("topdown")
+    engine.camera.set_topdown({ distance = 16.0, pitch_deg = 48.0 })
+    engine.camera.follow_entity(self.box, true)
+end
+
+function Play:on_draw_ui()
+    local hud = engine.ui.anchor_rect("top_left", 16, 16, 300, 56)
+    engine.ui.panel(hud)
+    engine.ui.label("Hello Ski Engine!", hud.x + 14, hud.y + 18, 20, "gold", "left")
+end
+
+engine.scene.register("play", Play)
+engine.scene.load("play")</code></pre></div>
+
+            <h2 id="module-map">Lua API Modules at a Glance</h2>
+            <table>
+                <thead>
+                <tr><th>Module</th><th>Purpose</th></tr>
+                </thead>
+                <tbody>
+                <tr><td><a href="api/scene.html"><code>engine.scene</code></a></td><td>Register, load, reload scenes, push/pop overlays, pause, quit</td></tr>
+                <tr><td><a href="api/input.html"><code>engine.input</code></a></td><td>Action bindings, sticks, triggers, mouse world ray, UI navigation</td></tr>
+                <tr><td><a href="api/audio.html"><code>engine.audio</code></a></td><td>2D/3D SFX voices, ambient loops, dual-deck streaming music crossfades</td></tr>
+                <tr><td><a href="api/storage.html"><code>engine.storage</code></a></td><td>Sandboxed text and JSON save files inside <code>saves/</code></td></tr>
+                <tr><td><a href="api/time.html"><code>engine.time</code></a></td><td>Scaled/unscaled delta time, elapsed clocks, frame count, time scaling</td></tr>
+                <tr><td><a href="api/assets.html"><code>engine.assets</code></a></td><td>Cached <code>.glb</code> models, procedural primitives, textures, UTF-8 fonts</td></tr>
+                <tr><td><a href="api/entity.html"><code>engine.entity</code></a></td><td>Spawn/destroy entities, transforms, tints, animations, tags</td></tr>
+                <tr><td><a href="api/terrain.html"><code>engine.terrain</code></a></td><td>Flat planes, heightmaps, procedural hills, height/normal/raycast queries</td></tr>
+                <tr><td><a href="api/camera.html"><code>engine.camera</code></a></td><td>Top-down follow, orbital, free, fixed modes, planar basis, screen shake</td></tr>
+                <tr><td><a href="api/physics.html"><code>engine.physics</code></a></td><td>Jolt rigid bodies, CCD, collision layers, events, raycast, sphere overlap</td></tr>
+                <tr><td><a href="api/env.html"><code>engine.env</code></a></td><td>Time-of-day presets, sun orbit, fog, cel styles, outlines, toon ramps</td></tr>
+                <tr><td><a href="api/particles.html"><code>engine.particles</code></a></td><td>Explosions, smoke, muzzle flashes, wind/leaves, speed lines, SFX bank</td></tr>
+                <tr><td><a href="api/ui.html"><code>engine.ui</code></a></td><td>720p virtual layout, anchors, panels, 9-slice, bars, buttons, upgrade cards</td></tr>
+                </tbody>
+            </table>
+
+            <footer class="page-footer">
+                <span>Ski Engine v0.1.0</span>
+                <span>Next: <a href="guide/getting_started.html">Getting Started &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="assets/search_index.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

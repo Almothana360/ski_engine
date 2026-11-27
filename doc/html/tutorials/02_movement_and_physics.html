@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tutorial 2: Movement &amp; Jolt Hills — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="tut_02">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1>Tutorial 2: Movement, Hills &amp; Jolt Physics</h1>
+            <p class="lead">
+                Attach an upright dynamic Jolt capsule to the player, drive screen-aligned movement in
+                <code>on_fixed_update()</code>, drop physics crates on demand, and toggle <code>LinearCast</code> CCD during a high-speed dash.
+            </p>
+
+            <h2 id="why-dynamic">Why Dynamic Velocity Beats Kinematic Teleport</h2>
+            <p>Moving a player via <code>entity.set_position()</code> teleports through slopes and pushes crates with infinite force. Instead, attach a <strong>dynamic capsule</strong> with <code>lock_rotation = true</code> and set horizontal velocity inside <code>on_fixed_update()</code> while keeping Jolt's vertical velocity <code>vy</code> intact so gravity and hills work naturally.</p>
+
+            <div class="callout warn">
+                <div class="callout-title">Cylinder Pivot Offset</div>
+                <code>cylinder</code> and <code>cone</code> primitives pivot at their base (<code>y = 0</code>), whereas Jolt capsules pivot at their center. Pass <code>offset = { 0, height * 0.5, 0 }</code> so the visual mesh and collider match exactly—verify anytime by pressing <kbd>F4</kbd>.
+            </div>
+
+            <h2 id="player-body">1. Attach the Player Capsule &amp; Spawn Crates</h2>
+            <p>Add physics setup and a crate helper to <code>scenes/play.lua</code>:</p>
+            <div class="code-block"><pre><code class="language-lua">function Play:on_enter()
+    engine.env.apply_preset("day")
+    engine.env.set_outline(true, 0.0025, { 0.08, 0.09, 0.14 })
+    engine.terrain.create_hills(48, 80, 3.2, 80, 0, "green", true)
+    engine.physics.set_gravity(0, -24, 0)
+
+    self.hero_mesh  = engine.assets.load_primitive("cylinder", { radius = 0.48, height = 1.45, slices = 18 })
+    self.crate_mesh = engine.assets.load_primitive("cube", { width = 1.0, height = 1.0, length = 1.0 })
+
+    local start_y = engine.terrain.get_height(0, 0) + 0.15
+    self.player = engine.entity.spawn({
+        model = self.hero_mesh,
+        position = { 0, start_y, 0 },
+        tint = "skyblue",
+        tag = 1
+    })
+    self.player_body = engine.physics.attach(self.player, {
+        shape = "capsule",
+        motion = "dynamic",
+        layer = "player",
+        radius = 0.48,
+        height = 1.45,
+        offset = { 0, 0.725, 0 },
+        mass = 65.0,
+        friction = 0.0,
+        restitution = 0.0,
+        linear_damping = 0.0,
+        gravity_factor = 1.0,
+        lock_rotation = true,
+        allow_sleeping = false,
+        ccd = false
+    })
+
+    engine.camera.set_mode("topdown")
+    engine.camera.set_topdown({ distance = 20.0, pitch_deg = 52.0, follow_damping = 8.5, look_ahead_dist = 2.0 })
+    engine.camera.follow_entity(self.player, true)
+
+    -- Drop 6 dynamic crates in a ring around the player
+    for i = 1, 6 do
+        local a = (i / 6) * math.pi * 2.0
+        self:spawn_crate(math.cos(a) * 6.5, 6.0 + i * 0.5, math.sin(a) * 6.5)
+    end
+
+    self.move_speed = 14.0
+    self.dash_speed = 46.0
+    self.dash_timer = 0.0
+    self.dash_cd    = 0.0
+    self.dash_dx, self.dash_dz = 0.0, -1.0
+end
+
+function Play:spawn_crate(x, y, z)
+    local e = engine.entity.spawn({ model = self.crate_mesh, position = { x, y, z }, tint = "orange", tag = 2 })
+    engine.physics.attach(e, {
+        shape = "box",
+        motion = "dynamic",
+        layer = "prop",
+        half_extents = 0.5,
+        restitution = 0.25
+    })
+end</code></pre></div>
+
+            <h2 id="fixed-move">2. Drive Velocity in <code>on_fixed_update()</code></h2>
+            <p>Remember that <code>engine.input.move()</code> returns screen-space Y (<code>Up = -1</code>, <code>Down = +1</code>), so subtract the camera's forward axis:</p>
+            <div class="code-block"><pre><code class="language-lua">function Play:on_fixed_update(fdt)
+    if engine.headless then return end
+
+    local vx, vz = 0.0, 0.0
+    if self.dash_timer > 0.0 then
+        vx = self.dash_dx * self.dash_speed
+        vz = self.dash_dz * self.dash_speed
+    else
+        local mx, my = engine.input.move()
+        if mx ~= 0 or my ~= 0 then
+            local rx, rz, fx, fz = engine.camera.planar_basis()
+            vx = rx * mx - fx * my
+            vz = rz * mx - fz * my
+            local len = math.sqrt(vx * vx + vz * vz)
+            if len > 0.001 then
+                vx = (vx / len) * self.move_speed
+                vz = (vz / len) * self.move_speed
+            end
+            engine.entity.set_rotation(self.player, 0, math.deg(math.atan(vx, vz)), 0)
+        end
+    end
+
+    local _, vy, _ = engine.physics.get_velocity(self.player_body)
+    engine.physics.set_velocity(self.player_body, vx, vy or 0.0, vz)
+end</code></pre></div>
+
+            <h2 id="dash-ccd">3. Dash with Runtime CCD &amp; Drop Crates at Cursor</h2>
+            <p>Inside <code>on_update(dt)</code>, toggle <code>engine.physics.set_ccd()</code> and comic speed lines for the duration of a dash, and use <code>engine.input.mouse_world()</code> to drop crates where you point:</p>
+            <div class="code-block"><pre><code class="language-lua">function Play:on_update(dt)
+    local px, py, pz = engine.entity.get_position(self.player)
+    if not px then return end
+
+    if self.dash_cd > 0.0 then self.dash_cd = self.dash_cd - dt end
+    if self.dash_timer > 0.0 then
+        self.dash_timer = self.dash_timer - dt
+        if self.dash_timer <= 0.0 then
+            engine.physics.set_ccd(self.player_body, false)
+            engine.particles.set_speed_lines(false)
+        end
+    elseif engine.input.is_pressed("dash") and self.dash_cd <= 0.0 then
+        local mx, my = engine.input.move()
+        local rx, rz, fx, fz = engine.camera.planar_basis()
+        local dx, dz = rx * mx - fx * my, rz * mx - fz * my
+        local len = math.sqrt(dx * dx + dz * dz)
+        if len > 0.05 then self.dash_dx, self.dash_dz = dx / len, dz / len end
+
+        self.dash_timer = 0.16
+        self.dash_cd    = 1.4
+        engine.physics.set_ccd(self.player_body, true)
+        engine.particles.set_speed_lines(true)
+        engine.particles.spawn_smoke(px, py + 0.3, pz, 1.2, "white")
+    end
+
+    -- Press E (default "interact") to drop a crate at the mouse cursor
+    if engine.input.is_pressed("interact") then
+        local wx, wy, wz, hit = engine.input.mouse_world()
+        if hit then self:spawn_crate(wx, wy + 4.5, wz) end
+    end
+end</code></pre></div>
+
+            <p>Launch your game, press <kbd>F4</kbd> to see the green/cyan Jolt wireframes sliding over the hill mesh, and dash into the crates with <kbd>Space</kbd> or <kbd>A</kbd>.</p>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="01_first_scene.html">Tutorial 1: First 3D Scene</a></span>
+                <span>Next: <a href="03_combat_and_events.html">Tutorial 3: Combat &amp; CCD Events &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

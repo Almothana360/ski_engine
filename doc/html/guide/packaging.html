@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Shipping &amp; Packaging — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="packaging">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1>Shipping &amp; Packaging</h1>
+            <p class="lead">
+                Turn any Ski Engine game folder into a self-contained, double-clickable Windows distribution
+                with optimized Release builds, no console window, and automated headless pre-flight checks.
+            </p>
+
+            <h2 id="presets">CMake Build Presets</h2>
+            <p><code>CMakePresets.json</code> provides three Ninja presets (auto-detected by CLion and usable from PowerShell):</p>
+            <table>
+                <thead>
+                <tr><th>Preset</th><th>Output Dir</th><th>Optimization</th><th>Dev Keys &amp; Watcher</th><th>Console Window</th></tr>
+                </thead>
+                <tbody>
+                <tr><td><code>debug</code></td><td><code>cmake-build-debug</code></td><td>Debug</td><td>Enabled (<code>F3</code>–<code>F7</code>)</td><td>Visible</td></tr>
+                <tr><td><code>release</code></td><td><code>cmake-build-release</code></td><td><code>-O3</code> + stripped</td><td>Enabled</td><td>Visible</td></tr>
+                <tr><td><code>shipping</code></td><td><code>cmake-build-shipping</code></td><td><code>-O3</code> + stripped</td><td>Disabled (<code>SKI_SHIPPING=ON</code>)</td><td>Hidden (GUI app)</td></tr>
+                </tbody>
+            </table>
+
+            <div class="code-block"><pre><code class="language-powershell"># Build the shipping binary from the repo root
+cmake --preset shipping
+cmake --build --preset shipping</code></pre></div>
+
+            <h2 id="packager">One-Command Packaging Script</h2>
+            <p>Run <code>scripts/package_game.ps1</code> from the repository root to stage your game, verify zero-argument headless boot, and create a portable ZIP archive:</p>
+            <div class="code-block"><pre><code class="language-powershell">.\scripts\package_game.ps1 -GameDir games/ski_survivors -Name SkiSurvivors</code></pre></div>
+
+            <h3>Script Parameters</h3>
+            <table>
+                <thead>
+                <tr><th>Parameter</th><th>Default</th><th>Description</th></tr>
+                </thead>
+                <tbody>
+                <tr><td><code>-GameDir</code></td><td><code>games/ski_survivors</code></td><td>Path to the game folder to package</td></tr>
+                <tr><td><code>-Name</code></td><td>*(folder name)*</td><td>Output folder, <code>.exe</code>, and <code>.zip</code> name</td></tr>
+                <tr><td><code>-ExePath</code></td><td>*(auto: shipping &rarr; release &rarr; debug)*</td><td>Explicit path to <code>ski.exe</code></td></tr>
+                <tr><td><code>-OutRoot</code></td><td><code>dist</code></td><td>Parent output directory</td></tr>
+                <tr><td><code>-SkipHeadlessVerify</code></td><td><code>false</code></td><td>Skip the pre-ZIP <code>--headless</code> boot check</td></tr>
+                <tr><td><code>-NoZip</code></td><td><code>false</code></td><td>Stage the folder without compressing a <code>.zip</code></td></tr>
+                </tbody>
+            </table>
+
+            <h2 id="bundle-layout">Packaged Distribution Layout</h2>
+            <div class="code-block"><pre><code>dist/SkiSurvivors/
+├── SkiSurvivors.exe      # Renamed shipping binary (libgcc + libstdc++ statically embedded)
+├── libwinpthread-1.dll   # Exact matching MinGW pthread runtime (~50 KB)
+├── shaders/              # Built-in GLSL toon, outline, shadow, and sky shaders
+└── game/                 # Auto-booted on double-click (local saves/ excluded)
+    ├── conf.lua
+    ├── main.lua
+    ├── shared/
+    └── scenes/</code></pre></div>
+
+            <h2 id="auto-boot">Zero-Argument Auto-Boot</h2>
+            <p>When launched with no CLI arguments (for example, by double-clicking <code>SkiSurvivors.exe</code> in Explorer), Ski Engine searches next to the executable in this order:</p>
+            <ol>
+                <li><code>&lt;exe_dir&gt;/main.lua</code> or <code>&lt;exe_dir&gt;/conf.lua</code></li>
+                <li><code>&lt;exe_dir&gt;/game/main.lua</code> or <code>&lt;exe_dir&gt;/game/conf.lua</code></li>
+            </ol>
+            <p>Player saves are written automatically into <code>&lt;exe_dir&gt;/game/saves/</code>.</p>
+
+            <div class="callout warn">
+                <div class="callout-title">Keep <code>libwinpthread-1.dll</code> Alongside the Executable</div>
+                On MinGW-w64 builds, <code>libgcc</code> and <code>libstdc++</code> are statically embedded into the executable while the matching <code>libwinpthread-1.dll</code> sits beside it. Always distribute that DLL inside the same folder so Windows never loads an incompatible version from a user's system <code>PATH</code>.
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="architecture.html">Scenes &amp; Frame Loop</a></span>
+                <span>Next: <a href="../tutorials/01_first_scene.html">Tutorial 1: First 3D Scene &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

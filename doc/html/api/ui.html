@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.ui — Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_ui">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.ui</code></h1>
+            <p class="lead">
+                Immediate-mode virtual 720p UI system designed for simultaneous mouse, keyboard, and gamepad navigation.
+                Always invoke UI functions inside your scene's <code>on_draw_ui()</code> hook.
+            </p>
+
+            <h2 id="layout">Virtual Resolution, Anchors &amp; Focus</h2>
+
+            <div class="fn-card" id="virtual">
+                <div class="fn-sig">virtual_size() / scale() / anchor_rect(anchor, ox, oy, w, h) / measure_text(text [, font_size [, font_id]])</div>
+                <div class="fn-meta"><span class="pill ret">w, h</span><span class="pill ret">SkiRect {x, y, w, h}</span></div>
+                <p>Height is fixed at <code>ui_reference_height</code> (default <code>720</code>) while virtual width expands cleanly on ultrawide screens. <code>anchor_rect</code> positions boxes relative to <code>"top_left"</code>, <code>"top_center"</code>, <code>"top_right"</code>, <code>"center_left"</code>, <code>"center"</code>, <code>"center_right"</code>, <code>"bottom_left"</code>, <code>"bottom_center"</code>, or <code>"bottom_right"</code>.</p>
+                <div class="code-block"><pre><code class="language-lua">local hud   = engine.ui.anchor_rect("top_left", 16, 46, 300, 114)
+local modal = engine.ui.anchor_rect("center", 0, 0, 420, 340)</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="focus">
+                <div class="fn-sig">set_default_font(font_id) / set_focus(index) / reset_focus() / get_focus()</div>
+                <p>Sets a global fallback UI font or manages gamepad/keyboard focus indices. Always call <code>engine.ui.reset_focus()</code> inside <code>on_enter()</code> of menus and overlays so focus starts on the first widget.</p>
+            </div>
+
+            <h2 id="primitives">Backdrops, Panels, Images, Labels &amp; Bars</h2>
+
+            <div class="fn-card" id="panel-backdrop">
+                <div class="fn-sig">dim_backdrop([alpha]) / panel(rect [, opts])</div>
+                <div class="fn-meta"><span class="pill">alpha default: 0.55</span></div>
+                <p>Draws a full-screen translucent scrim behind overlays, or a themed rounded panel. Optional <code>opts</code>: <code>{ bg, border, border_thickness, roundness }</code>.</p>
+            </div>
+
+            <div class="fn-card" id="images">
+                <div class="fn-sig">image(tex_id, rect [, tint]) / nine_slice(tex_id, rect, left, top, right, bottom [, tint])</div>
+                <p>Draws a cached texture stretched to <code>rect</code> or 9-slice scaled with pixel-crisp corners and borders.</p>
+            </div>
+
+            <div class="fn-card" id="label">
+                <div class="fn-sig">engine.ui.label(text, x, y [, font_size [, color [, align [, font_id]]]])</div>
+                <div class="fn-meta"><span class="pill">font_size: 20</span><span class="pill">align: "left" | "center" | "right"</span></div>
+                <p>Draws crisp text with automatic theme drop shadow aligned relative to <code>x</code>.</p>
+            </div>
+
+            <div class="fn-card" id="progress-bar">
+                <div class="fn-sig">engine.ui.progress_bar(rect, value_01 [, opts])</div>
+                <p>Draws a clamped <code>[0..1]</code> progress bar. Optional <code>opts</code>: <code>{ fill_color, bg_color, text, font }</code>.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.ui.progress_bar({ x = 28, y = 58, w = 260, h = 24 }, hp / max_hp, {
+    fill_color = "red",
+    text = string.format("HP  %d / %d", hp, max_hp)
+})</code></pre></div>
+            </div>
+
+            <h2 id="interactive">Interactive Widgets (Mouse + Gamepad + Keyboard)</h2>
+
+            <div class="fn-card" id="button">
+                <div class="fn-sig">engine.ui.button(rect, label [, opts_or_enabled])</div>
+                <div class="fn-meta"><span class="pill ret">boolean clicked</span></div>
+                <p>Draws a focusable button and returns <code>true</code> on the frame it is left-clicked or confirmed via <code>confirm</code> (<code>Pad A</code> / <code>Enter</code> / <code>Space</code>). Third arg accepts a boolean (<code>enabled</code>) or <code>{ enabled, font }</code>.</p>
+                <div class="code-block"><pre><code class="language-lua">if engine.ui.button({ x = bx, y = by, w = 240, h = 46 }, "PLAY ARENA", true) then
+    engine.scene.load("play")
+end</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="card">
+                <div class="fn-sig">engine.ui.card(rect, opts)</div>
+                <div class="fn-meta"><span class="pill ret">boolean picked</span></div>
+                <p>Draws a rich selectable choice card with an accent stripe, title, subtitle, optional icon, wrapped body text, and animated focus highlight. Ideal for roguelite level-up screens or character select.</p>
+                <table>
+                    <thead><tr><th><code>opts</code> Field</th><th>Type</th><th>Description</th></tr></thead>
+                    <tbody>
+                    <tr><td><code>title</code></td><td>string</td><td>Primary card heading</td></tr>
+                    <tr><td><code>subtitle</code></td><td>string</td><td>Secondary tag (e.g., <code>"Rank 2"</code>)</td></tr>
+                    <tr><td><code>body</code></td><td>string</td><td>Auto-wrapped description copy</td></tr>
+                    <tr><td><code>accent</code></td><td><code>SkiColor</code></td><td>Header highlight &amp; accent bar color</td></tr>
+                    <tr><td><code>icon</code></td><td><code>SkiAssetId</code></td><td>Optional cached texture icon</td></tr>
+                    <tr><td><code>font</code></td><td><code>SkiAssetId</code></td><td>Optional font override</td></tr>
+                    </tbody>
+                </table>
+                <div class="code-block"><pre><code class="language-lua">if engine.ui.card(rc, {
+    title = "Orbital Saw",
+    subtitle = "Rank 1",
+    body = "Adds a spinning blade orbiting you that shreds nearby foes.",
+    accent = "magenta"
+}) then
+    apply_upgrade("orbit_blade")
+    engine.scene.pop_overlay()
+end</code></pre></div>
+            </div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="particles.html">engine.particles</a></span>
+                <span>Next: <a href="../tutorials/01_first_scene.html">Tutorial 1: First 3D Scene &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>
