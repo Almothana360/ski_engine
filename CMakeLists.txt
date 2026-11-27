@@ -181,6 +181,7 @@ set(SKI_SOURCES
         src/script/lua_scene.c
         src/script/lua_core.c
         src/script/lua_world.c
+        src/script/lua_gameplay.c
         src/physics/physics_jolt.cpp
 )
 

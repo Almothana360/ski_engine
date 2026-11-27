@@ -22,13 +22,13 @@
 #include "script/lua_vm.h"
 #include "script/lua_scene.h"
 #include "script/lua_core.h"
+#include "script/lua_world.h"
+#include "script/lua_gameplay.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#include "script/lua_world.h"
 
 static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -229,7 +229,8 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
     }
 
     const SkiEntity *landed = SkiEntitiesGetConst(&entities, boxEnt);
-    bool landedOk = (landed != NULL && landed->position.y > 0.35f && landed->position.y < 0.70f);
+    float landedY = landed ? landed->position.y : -1.0f;
+    bool landedOk = (landed != NULL && landedY > 0.35f && landedY < 0.70f);
 
     SkiRaycastHit rHit = { 0 };
     bool rayOk = SkiPhysicsRaycast(physics,
@@ -257,7 +258,7 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
     all_ok &= step16_ok;
     printf("[Ski] Step 16 headless Jolt check:    terrain=%s, land=%.2f(%s), trigger=%s, ray=%s, overlap=%d, auto_detach=%s\n",
            terrainSyncOk ? "OK" : "FAIL",
-           landed ? landed->position.y : -1.0f,
+           landedY,
            landedOk ? "OK" : "FAIL",
            triggerFired ? "OK" : "FAIL",
            rayOk ? "OK" : "FAIL",
@@ -331,21 +332,26 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
     // -------------------------------------------------------------------------
     // Step 19: Lua 5.4 VM (sandbox + escape block + clean reset)
     // -------------------------------------------------------------------------
+    SkiEnv env = SkiEnvInit(NULL, (Shader){ 0 }, true);
+    SkiParticleSystem particles = SkiParticlesInit(NULL, (Shader){ 0 }, true);
+
     SkiEngineContext headlessCtx = {
-        .headless = true,
-        .paths    = paths,
-        .config   = cfg,
-        .input    = &input,
-        .storage  = &storage,
-        .audio    = &audio,
-        .assets   = &assets,
-        .terrain  = &terrain,
-        .camera   = &camCtrl,
-        .ui       = &ui,
-        .entities = &entities,
-        .scenes   = &scenes,
-        .physics  = physics,
-        .debug_ui = &debugUI
+        .headless  = true,
+        .paths     = paths,
+        .config    = cfg,
+        .input     = &input,
+        .storage   = &storage,
+        .audio     = &audio,
+        .env       = &env,
+        .particles = &particles,
+        .assets    = &assets,
+        .terrain   = &terrain,
+        .camera    = &camCtrl,
+        .ui        = &ui,
+        .entities  = &entities,
+        .scenes    = &scenes,
+        .physics   = physics,
+        .debug_ui  = &debugUI
     };
 
     SkiLuaVM luaVM = SkiLuaInit(headlessCtx);
@@ -552,9 +558,89 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
            step22_lua_ok ? "OK" : "FAIL");
 
     // -------------------------------------------------------------------------
+    // Step 23: Lua Gameplay Bindings (physics, env, particles, ui)
+    // -------------------------------------------------------------------------
+    bool gameplayBindOk = SkiLuaBindGameplay(&luaVM);
+    bool step23_setup_ok = SkiLuaDoString(&luaVM,
+        "-- Physics setup\n"
+        "assert(engine.terrain.create_flat(100, 100, 0, 'green', true))\n"
+        "engine.physics.set_gravity(0, -20, 0)\n"
+        "local gx, gy, gz = engine.physics.get_gravity()\n"
+        "assert(gx == 0 and gy == -20 and gz == 0)\n"
+        "S23_ENT = engine.entity.spawn({ position = { 0, 2.5, 0 } })\n"
+        "S23_BODY = engine.physics.attach(S23_ENT, {\n"
+        "    shape = 'box', motion = 'dynamic', layer = 'enemy',\n"
+        "    half_extents = 0.5\n"
+        "})\n"
+        "assert(S23_BODY ~= nil and engine.physics.is_valid(S23_BODY))\n"
+        "assert(engine.physics.get_body(S23_ENT) == S23_BODY)\n"
+        "-- Env\n"
+        "engine.env.apply_preset('sunset')\n"
+        "engine.env.set_sun_angles(45, 30)\n"
+        "engine.env.set_fog(true, 35, 0.015)\n"
+        "engine.env.set_outline(true, 0.03, { 0.1, 0.1, 0.12 })\n"
+        "engine.env.set_style('halftone')\n"
+        "-- Particles (headless no-op spawn + state bindings)\n"
+        "engine.particles.clear()\n"
+        "engine.particles.spawn_small_explosion(0, 1, 0)\n"
+        "assert(engine.particles.count() >= 0)\n"
+        "engine.particles.clear()\n"
+        "assert(engine.particles.count() == 0)\n"
+        "engine.particles.set_wind(true, 1, 0, 0, 3.0)\n"
+        "engine.particles.set_speed_lines(true)\n"
+        "engine.particles.add_shake(0.4)\n",
+        "step23_setup");
+
+    bool step23_vfx_ok = particles.wind_enabled
+                      && particles.speed_lines_manual
+                      && (fabsf(particles.wind_strength - 3.0f) < 0.001f);
+
+    for (int tick = 0; tick < 60; tick++) {
+        SkiPhysicsStep(physics, &entities, 1.0f / 60.0f);
+    }
+
+    SkiUIBeginFrame(&ui, &input, 1.0f / 60.0f);
+    bool step23_verify_ok = SkiLuaDoString(&luaVM,
+        "-- Physics settle + queries\n"
+        "local _, by, _ = engine.physics.get_position(S23_BODY)\n"
+        "assert(by ~= nil and by > 0.35 and by < 0.70)\n"
+        "local hit = engine.physics.raycast(0, 5, 0, 0, -1, 0, 10, { 'enemy' })\n"
+        "assert(hit ~= nil and hit.entity == S23_ENT and hit.layer == 'enemy')\n"
+        "local near = engine.physics.overlap_sphere(0, 0.5, 0, 2.0, 'enemy')\n"
+        "assert(#near == 1 and near[1] == S23_ENT)\n"
+        "local st = engine.physics.stats()\n"
+        "assert(st.total_bodies >= 1 and st.has_terrain_body == true)\n"
+        "assert(engine.physics.detach(S23_ENT))\n"
+        "assert(engine.physics.is_valid(S23_BODY) == false)\n"
+        "assert(engine.entity.destroy(S23_ENT))\n"
+        "engine.physics.clear_events()\n"
+        "-- UI\n"
+        "local vw, vh = engine.ui.virtual_size()\n"
+        "assert(vw == 1280 and vh == 720)\n"
+        "local rc = engine.ui.anchor_rect('center', 0, 0, 200, 50)\n"
+        "assert(math.abs(rc.x - 540) < 0.01 and math.abs(rc.y - 335) < 0.01)\n"
+        "engine.ui.panel(rc)\n"
+        "engine.ui.label('HP', rc.x, rc.y, 18, 'white', 'center')\n"
+        "engine.ui.progress_bar(rc, 0.75, { fill_color = 'lime', text = '75%' })\n"
+        "engine.ui.button(rc, 'Resume', true)\n"
+        "engine.ui.card(rc, { title = 'Blades', subtitle = 'Lv 2', body = '+20% speed', accent = 'gold' })\n"
+        "assert(engine.ui.get_focus() == 0)\n",
+        "step23_verify");
+    SkiUIEndFrame(&ui);
+    SkiEntitiesFlushDestroy(&entities);
+
+    bool step23_ok = gameplayBindOk && step23_setup_ok && step23_vfx_ok && step23_verify_ok && !SkiLuaHasError(&luaVM);
+    all_ok &= step23_ok;
+    printf("[Ski] Step 23 headless Lua gameplay:  bind=%s, modules=%s\n",
+           gameplayBindOk ? "OK" : "FAIL",
+           (step23_setup_ok && step23_vfx_ok && step23_verify_ok) ? "OK" : "FAIL");
+
+    // -------------------------------------------------------------------------
     // Clean Reverse-Order Teardown
     // -------------------------------------------------------------------------
     SkiLuaShutdown(&luaVM);
+    SkiParticlesUnload(&particles);
+    SkiEnvUnload(&env);
     SkiDebugShutdown(&debugUI);
     SkiSceneShutdown(&scenes);
     SkiEntitiesSetDestroyCallback(&entities, NULL, NULL);
@@ -643,7 +729,7 @@ int main(int argc, char **argv) {
     SkiDebugUI debugUI = SkiDebugInit(false);
     SkiUI ui = SkiUIInit(720.0f, false);
 
-    // Lua 5.4 VM + Step 20-21 bindings + Scene lifecycle hooks
+    // Lua 5.4 VM + Step 20-23 bindings + Scene lifecycle hooks
     SkiEngineContext engineCtx = {
         .headless  = false,
         .paths     = &paths,
@@ -667,6 +753,7 @@ int main(int argc, char **argv) {
     SkiLuaBindScene(&luaVM);
     SkiLuaBindCore(&luaVM);
     SkiLuaBindWorld(&luaVM);
+    SkiLuaBindGameplay(&luaVM);
     SkiLuaSceneAttach(&luaVM, &scenes);
 
     // Built-in fallback scene (used until a game's entry script activates a scene)
@@ -713,11 +800,11 @@ int main(int argc, char **argv) {
             while (fixedAccum >= fixedDt) {
                 SkiSceneFixedUpdate(&scenes, fixedDt);
                 SkiPhysicsStep(physics, &entities, fixedDt);
-                SkiPhysicsClearEvents(physics);
                 fixedAccum -= fixedDt;
             }
         }
         SkiSceneUpdate(&scenes, gameDt);
+        SkiPhysicsClearEvents(physics);
         SkiEntitiesFlushDestroy(&entities);
 
         // 5. Fallback No-Game scene update
