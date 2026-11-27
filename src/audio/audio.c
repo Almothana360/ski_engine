@@ -150,12 +150,28 @@ static void RefreshLoopMixing(const SkiAudio *audio, SkiLoopSlot *loop) {
     SetSoundPan(loop->voice, pan);
 }
 
+static void UnloadMusicDeck(SkiAudio *audio, SkiMusicDeck *deck) {
+    if (!deck || !deck->loaded) return;
+    if (audio && audio->device_ready) {
+        StopMusicStream(deck->stream);
+        UnloadMusicStream(deck->stream);
+    }
+    memset(deck, 0, sizeof(*deck));
+}
+
+static void RefreshMusicDeckVolume(const SkiAudio *audio, SkiMusicDeck *deck) {
+    if (!audio || !audio->device_ready || !deck || !deck->loaded) return;
+    float vol = Clamp(deck->base_volume * deck->fade_weight * audio->music_volume, 0.0f, 1.0f);
+    SetMusicVolume(deck->stream, vol);
+}
+
 SkiAudio SkiAudioInit(const SkiPaths *paths, bool headless) {
     SkiAudio audio = { 0 };
     audio.headless       = headless;
     audio.paths          = paths;
     audio.master_volume  = 1.0f;
     audio.sfx_volume     = 1.0f;
+    audio.music_volume = 1.0f;
     audio.listener_pos   = (Vector3){ 0.0f, 0.0f, 0.0f };
     audio.listener_right = (Vector3){ 1.0f, 0.0f, 0.0f };
 
@@ -201,9 +217,40 @@ void SkiAudioSetListener(SkiAudio *audio, Camera3D camera) {
 }
 
 void SkiAudioUpdate(SkiAudio *audio, float dt) {
-    (void)dt;
-    if (!audio || !audio->device_ready) return;
+    if (!audio) return;
 
+    // 1. Pump streaming music decks & crossfade envelopes
+    for (int i = 0; i < 2; i++) {
+        SkiMusicDeck *deck = &audio->music[i];
+        if (!deck->loaded) continue;
+
+        if (audio->device_ready && deck->playing && !deck->paused) {
+            UpdateMusicStream(deck->stream);
+        }
+
+        if (!deck->paused && deck->fade_speed != 0.0f) {
+            deck->fade_weight += deck->fade_speed * dt;
+            if (deck->fade_speed > 0.0f && deck->fade_weight >= 1.0f) {
+                deck->fade_weight = 1.0f;
+                deck->fade_speed  = 0.0f;
+            } else if (deck->fade_speed < 0.0f && deck->fade_weight <= 0.0f) {
+                UnloadMusicDeck(audio, deck);
+                continue;
+            }
+        }
+
+        RefreshMusicDeckVolume(audio, deck);
+
+        if (audio->device_ready && deck->playing && !deck->paused && !deck->loop) {
+            if (!IsMusicStreamPlaying(deck->stream)) {
+                deck->playing = false;
+            }
+        }
+    }
+
+    if (!audio->device_ready) return;
+
+    // 2. Pump 3D/2D looping SFX aliases
     for (int i = 0; i < SKI_MAX_LOOPS; i++) {
         SkiLoopSlot *loop = &audio->loops[i];
         if (!loop->occupied || !loop->has_voice) continue;
@@ -320,6 +367,7 @@ void SkiAudioUnloadScope(SkiAudio *audio, SkiAudioScope scope) {
 
 void SkiAudioUnloadAll(SkiAudio *audio) {
     if (!audio) return;
+    SkiAudioStopMusic(audio, 0.0f);
     SkiAudioStopAllLoops(audio);
     for (int i = 0; i < SKI_MAX_SOUNDS; i++) {
         if (audio->sounds[i].occupied) {
@@ -472,4 +520,129 @@ void SkiAudioStopAllLoops(SkiAudio *audio) {
             ReleaseLoopSlot(audio, &audio->loops[i]);
         }
     }
+}
+
+void SkiAudioSetMusicVolume(SkiAudio *audio, float volume) {
+    if (!audio) return;
+    audio->music_volume = Clamp(volume, 0.0f, 1.0f);
+    for (int i = 0; i < 2; i++) {
+        if (audio->music[i].loaded) {
+            RefreshMusicDeckVolume(audio, &audio->music[i]);
+        }
+    }
+}
+
+bool SkiAudioPlayMusic(SkiAudio *audio, const char *rel_path, float volume, bool loop, float fade_sec) {
+    if (!audio || !rel_path || rel_path[0] == '\0') return false;
+    if (fade_sec < 0.0f) fade_sec = 0.0f;
+    volume = Clamp(volume, 0.0f, 1.0f);
+
+    // If the active deck is already playing this track, smoothly retarget volume/loop
+    SkiMusicDeck *cur = &audio->music[audio->active_music_deck];
+    if (cur->loaded && strcmp(cur->path, rel_path) == 0) {
+        cur->base_volume = volume;
+        cur->loop = loop;
+        if (audio->device_ready) cur->stream.looping = loop;
+        if (cur->paused) SkiAudioPauseMusic(audio, false);
+
+        if (fade_sec > 0.01f && cur->fade_weight < 1.0f) {
+            cur->fade_speed = (1.0f - cur->fade_weight) / fade_sec;
+        } else {
+            cur->fade_weight = 1.0f;
+            cur->fade_speed  = 0.0f;
+        }
+        if (audio->device_ready && !cur->playing) {
+            PlayMusicStream(cur->stream);
+            cur->playing = true;
+        }
+        RefreshMusicDeckVolume(audio, cur);
+        return true;
+    }
+
+    char full_path[SKI_PATH_MAX];
+    if (!ResolveAudioPath(audio->paths, rel_path, full_path, sizeof(full_path))) {
+        TraceLog(LOG_WARNING, "SKI AUDIO: Music file not found: %s", rel_path);
+        return false;
+    }
+
+    int next_idx = (fade_sec > 0.01f && cur->loaded) ? (1 - audio->active_music_deck) : 0;
+    if (fade_sec <= 0.01f) {
+        UnloadMusicDeck(audio, &audio->music[0]);
+        UnloadMusicDeck(audio, &audio->music[1]);
+    } else {
+        // Fade out the old active deck and prepare the alternate deck
+        if (cur->loaded) {
+            cur->fade_speed = -(cur->fade_weight > 0.01f ? cur->fade_weight : 1.0f) / fade_sec;
+        }
+        UnloadMusicDeck(audio, &audio->music[next_idx]);
+    }
+
+    SkiMusicDeck *next = &audio->music[next_idx];
+    if (audio->device_ready) {
+        Music m = LoadMusicStream(full_path);
+        if (m.frameCount == 0) {
+            TraceLog(LOG_WARNING, "SKI AUDIO: Failed to open music stream: %s", full_path);
+            return false;
+        }
+        m.looping = loop;
+        next->stream = m;
+    }
+
+    next->loaded      = true;
+    next->playing     = true;
+    next->paused      = false;
+    next->loop        = loop;
+    next->base_volume = volume;
+    next->fade_weight = (fade_sec > 0.01f) ? 0.0f : 1.0f;
+    next->fade_speed  = (fade_sec > 0.01f) ? (1.0f / fade_sec) : 0.0f;
+    snprintf(next->path, sizeof(next->path), "%s", rel_path);
+    audio->active_music_deck = next_idx;
+
+    if (audio->device_ready) {
+        RefreshMusicDeckVolume(audio, next);
+        PlayMusicStream(next->stream);
+    }
+
+    TraceLog(LOG_INFO, "SKI AUDIO: Streaming music '%s' (loop=%d, fade=%.2fs)", rel_path, loop ? 1 : 0, fade_sec);
+    return true;
+}
+
+void SkiAudioStopMusic(SkiAudio *audio, float fade_sec) {
+    if (!audio) return;
+    for (int i = 0; i < 2; i++) {
+        SkiMusicDeck *deck = &audio->music[i];
+        if (!deck->loaded) continue;
+
+        if (fade_sec > 0.01f && !deck->paused) {
+            deck->fade_speed = -(deck->fade_weight > 0.01f ? deck->fade_weight : 1.0f) / fade_sec;
+        } else {
+            UnloadMusicDeck(audio, deck);
+        }
+    }
+}
+
+void SkiAudioPauseMusic(SkiAudio *audio, bool paused) {
+    if (!audio) return;
+    for (int i = 0; i < 2; i++) {
+        SkiMusicDeck *deck = &audio->music[i];
+        if (!deck->loaded) continue;
+
+        deck->paused = paused;
+        if (audio->device_ready) {
+            if (paused) PauseMusicStream(deck->stream);
+            else        ResumeMusicStream(deck->stream);
+        }
+    }
+}
+
+bool SkiAudioIsMusicPlaying(const SkiAudio *audio) {
+    if (!audio) return false;
+    const SkiMusicDeck *cur = &audio->music[audio->active_music_deck];
+    return cur->loaded && cur->playing && !cur->paused && (cur->fade_speed >= 0.0f);
+}
+
+const char *SkiAudioGetMusicPath(const SkiAudio *audio) {
+    if (!audio) return NULL;
+    const SkiMusicDeck *cur = &audio->music[audio->active_music_deck];
+    return (cur->loaded && cur->path[0] != '\0') ? cur->path : NULL;
 }

@@ -197,6 +197,7 @@
 ---@field is_trigger? boolean
 ---@field lock_rotation? boolean
 ---@field allow_sleeping? boolean
+---@field ccd? boolean
 
 ---@class SkiPhysicsEvent
 ---@field type "collision_enter" | "collision_exit" | "trigger_enter" | "trigger_exit" | "unknown"
@@ -506,6 +507,32 @@ function engine.audio.get_sfx_volume() end
 
 ---@return boolean
 function engine.audio.is_ready() end
+
+---Streams background music (.ogg/.mp3/.wav) with optional crossfade in seconds.
+---@param rel_path string
+---@param volume? number   0.0 - 1.0 (default 1.0)
+---@param loop? boolean    Default true
+---@param fade_sec? number Crossfade duration in seconds (default 0.0)
+---@return boolean
+function engine.audio.play_music(rel_path, volume, loop, fade_sec) end
+
+---@param fade_sec? number Fade-out duration in seconds (default 0.0 = immediate)
+function engine.audio.stop_music(fade_sec) end
+
+---@param paused boolean
+function engine.audio.pause_music(paused) end
+
+---@return boolean
+function engine.audio.is_music_playing() end
+
+---@return string | nil
+function engine.audio.current_music() end
+
+---@param volume number 0.0 - 1.0
+function engine.audio.set_music_volume(volume) end
+
+---@return number
+function engine.audio.get_music_volume() end
 
 -- =============================================================================
 -- engine.storage
@@ -1063,6 +1090,16 @@ function engine.physics.overlap_sphere(cx, cy, cz, radius, layer_mask, ignore_en
 
 ---@return SkiPhysicsStats
 function engine.physics.stats() end
+
+---Enables or disables Jolt LinearCast CCD on a dynamic body at runtime.
+---@param body_id SkiBodyId
+---@param enabled boolean
+---@return boolean
+function engine.physics.set_ccd(body_id, enabled) end
+
+---@param body_id SkiBodyId
+---@return boolean
+function engine.physics.get_ccd(body_id) end
 
 -- =============================================================================
 -- engine.env

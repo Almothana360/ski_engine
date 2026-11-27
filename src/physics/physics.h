@@ -73,6 +73,7 @@ typedef struct SkiBodyDesc {
     bool is_trigger;        // Forced true automatically when motion == SKI_BODY_TRIGGER
     bool lock_rotation;     // Prevents tipping over on X/Z (or full rotation lock for top-down units)
     bool allow_sleeping;    // Allow Jolt to sleep stationary bodies (default true)
+    bool ccd;               // LinearCast continuous collision detection (dynamic bodies only)
 } SkiBodyDesc;
 
 typedef struct SkiPhysicsConfig {
@@ -166,6 +167,7 @@ static inline SkiBodyDesc SkiBodyDefaultDesc(SkiBodyShape shape, SkiBodyMotion m
     d.is_trigger      = (motion == SKI_BODY_TRIGGER);
     d.lock_rotation   = (motion == SKI_BODY_KINEMATIC || motion == SKI_BODY_TRIGGER);
     d.allow_sleeping  = true;
+    d.ccd = false;
     return d;
 }
 
@@ -226,6 +228,8 @@ bool SkiPhysicsApplyImpulse(SkiPhysicsWorld *world, SkiBodyId body_id, Vector3 i
 bool SkiPhysicsApplyForce(SkiPhysicsWorld *world, SkiBodyId body_id, Vector3 force);
 bool SkiPhysicsSetLayer(SkiPhysicsWorld *world, SkiBodyId body_id, SkiPhysicsLayer layer);
 bool SkiPhysicsSetGravityFactor(SkiPhysicsWorld *world, SkiBodyId body_id, float factor);
+bool SkiPhysicsSetCCD(SkiPhysicsWorld *world, SkiBodyId body_id, bool enabled);
+bool SkiPhysicsGetCCD(const SkiPhysicsWorld *world, SkiBodyId body_id);
 
 // -----------------------------------------------------------------------------
 // Fixed-Timestep Simulation & Buffered Contact/Trigger Events

@@ -94,6 +94,7 @@ static void ResetGameSubsystemsForReload(SkiEngineContext *ctx) {
     }
 
     if (ctx->audio) {
+        SkiAudioStopMusic(ctx->audio, 0.0f);
         SkiAudioStopAllLoops(ctx->audio);
         SkiAudioUnloadScope(ctx->audio, SKI_AUDIO_SCOPE_SCENE);
     }

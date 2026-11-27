@@ -776,6 +776,61 @@ static int LuaTimeGetScale(lua_State *L) {
     return 1;
 }
 
+// engine.audio.play_music(rel_path [, volume [, loop [, fade_sec]]]) -> bool
+static int LuaAudioPlayMusic(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->audio) return luaL_error(L, "engine.audio unavailable");
+    const char *rel_path = luaL_checkstring(L, 1);
+    float volume   = (float)luaL_optnumber(L, 2, 1.0);
+    bool loop      = (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) ? (lua_toboolean(L, 3) != 0) : true;
+    float fade_sec = (float)luaL_optnumber(L, 4, 0.0);
+    lua_pushboolean(L, SkiAudioPlayMusic(ctx->audio, rel_path, volume, loop, fade_sec) ? 1 : 0);
+    return 1;
+}
+
+static int LuaAudioStopMusic(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (ctx && ctx->audio) {
+        SkiAudioStopMusic(ctx->audio, (float)luaL_optnumber(L, 1, 0.0));
+    }
+    return 0;
+}
+
+static int LuaAudioPauseMusic(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (ctx && ctx->audio) {
+        SkiAudioPauseMusic(ctx->audio, lua_toboolean(L, 1) != 0);
+    }
+    return 0;
+}
+
+static int LuaAudioIsMusicPlaying(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    lua_pushboolean(L, (ctx && ctx->audio && SkiAudioIsMusicPlaying(ctx->audio)) ? 1 : 0);
+    return 1;
+}
+
+static int LuaAudioCurrentMusic(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    const char *path = (ctx && ctx->audio) ? SkiAudioGetMusicPath(ctx->audio) : NULL;
+    if (path) lua_pushstring(L, path);
+    else      lua_pushnil(L);
+    return 1;
+}
+
+static int LuaAudioSetMusicVolume(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->audio) return luaL_error(L, "engine.audio unavailable");
+    SkiAudioSetMusicVolume(ctx->audio, (float)luaL_checknumber(L, 1));
+    return 0;
+}
+
+static int LuaAudioGetMusicVolume(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    lua_pushnumber(L, (ctx && ctx->audio) ? (lua_Number)ctx->audio->music_volume : 0.0);
+    return 1;
+}
+
 // =============================================================================
 // Public Registration & Frame Tick
 // =============================================================================
@@ -836,6 +891,13 @@ bool SkiLuaBindCore(SkiLuaVM *vm) {
         { "set_sfx_volume",    LuaAudioSetSfxVolume },
         { "get_sfx_volume",    LuaAudioGetSfxVolume },
         { "is_ready",          LuaAudioIsReady },
+        { "play_music",       LuaAudioPlayMusic },
+        { "stop_music",       LuaAudioStopMusic },
+        { "pause_music",      LuaAudioPauseMusic },
+        { "is_music_playing", LuaAudioIsMusicPlaying },
+        { "current_music",    LuaAudioCurrentMusic },
+        { "set_music_volume", LuaAudioSetMusicVolume },
+        { "get_music_volume", LuaAudioGetMusicVolume },
         { NULL, NULL }
     };
 

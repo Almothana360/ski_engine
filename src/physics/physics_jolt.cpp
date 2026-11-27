@@ -315,6 +315,7 @@ struct BodySlot {
 
     bool is_trigger = false;
     bool lock_rotation = false;
+    bool ccd = false;
 
     Vector3 last_synced_entity_pos = { 0.0f, 0.0f, 0.0f };
     Vector3 last_synced_entity_rot = { 0.0f, 0.0f, 0.0f };
@@ -962,6 +963,9 @@ SkiBodyId SkiPhysicsAttachBody(SkiPhysicsWorld *world,
     bcs.mAngularDamping = std::max(desc.angular_damping, 0.0f);
     bcs.mGravityFactor  = desc.gravity_factor;
     bcs.mAllowSleeping  = desc.allow_sleeping;
+    bool use_ccd = desc.ccd && (jolt_motion == JPH::EMotionType::Dynamic);
+    bcs.mMotionQuality = use_ccd ? JPH::EMotionQuality::LinearCast
+                                 : JPH::EMotionQuality::Discrete;
 
     // Enables kinematic bodies & triggers to detect other kinematic bodies and static meshes
     if (jolt_motion == JPH::EMotionType::Kinematic || is_trigger) {
@@ -1009,6 +1013,7 @@ SkiBodyId SkiPhysicsAttachBody(SkiPhysicsWorld *world,
     slot.height                 = desc.height;
     slot.is_trigger             = is_trigger;
     slot.lock_rotation          = desc.lock_rotation;
+    slot.ccd                    = use_ccd;
     slot.last_synced_entity_pos = ent->position;
     slot.last_synced_entity_rot = ent->rotation;
 
@@ -1157,6 +1162,22 @@ bool SkiPhysicsSetGravityFactor(SkiPhysicsWorld *world, SkiBodyId body_id, float
 
     world->physics_system.GetBodyInterface().SetGravityFactor(slot->jolt_id, factor);
     return true;
+}
+
+bool SkiPhysicsSetCCD(SkiPhysicsWorld *world, SkiBodyId body_id, bool enabled) {
+    BodySlot *slot = LookupSlot(world, body_id);
+    if (!slot || slot->motion != SKI_BODY_DYNAMIC) return false;
+
+    world->physics_system.GetBodyInterface().SetMotionQuality(
+        slot->jolt_id,
+        enabled ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete);
+    slot->ccd = enabled;
+    return true;
+}
+
+bool SkiPhysicsGetCCD(const SkiPhysicsWorld *world, SkiBodyId body_id) {
+    const BodySlot *slot = LookupSlotConst(world, body_id);
+    return slot ? slot->ccd : false;
 }
 
 void SkiPhysicsStep(SkiPhysicsWorld *world, SkiEntityPool *entities, float fixed_dt) {

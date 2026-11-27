@@ -743,6 +743,63 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
            noGameSafe ? "OK" : "FAIL");
 
     // -------------------------------------------------------------------------
+    // Step 26: Streaming Music Bus & Jolt LinearCast CCD Anti-Tunneling
+    // -------------------------------------------------------------------------
+    bool step26_setup_ok = SkiLuaDoString(&luaVM,
+        "-- Music bus & headless safety\n"
+        "engine.audio.set_music_volume(0.45)\n"
+        "assert(math.abs(engine.audio.get_music_volume() - 0.45) < 0.001)\n"
+        "assert(engine.audio.is_music_playing() == false)\n"
+        "assert(engine.audio.current_music() == nil)\n"
+        "assert(engine.audio.play_music('_missing_track.ogg', 0.8, true, 0.5) == false)\n"
+        "engine.audio.pause_music(true)\n"
+        "engine.audio.stop_music(0.25)\n"
+        "-- Jolt CCD: 180 u/s bullet vs 0.2-unit thin wall\n"
+        "S26_WALL = engine.entity.spawn({ position = { 0, 2, 0 } })\n"
+        "engine.physics.attach(S26_WALL, {\n"
+        "    shape = 'box', motion = 'static', layer = 'default',\n"
+        "    half_extents = { 5.0, 2.0, 0.1 }\n"
+        "})\n"
+        "S26_BULLET = engine.entity.spawn({ position = { 0, 2, -2.0 } })\n"
+        "S26_BBODY = engine.physics.attach(S26_BULLET, {\n"
+        "    shape = 'sphere', motion = 'dynamic', layer = 'projectile',\n"
+        "    radius = 0.12, gravity_factor = 0.0, restitution = 0.0, ccd = true\n"
+        "})\n"
+        "assert(S26_BBODY ~= nil and engine.physics.get_ccd(S26_BBODY) == true)\n"
+        "engine.physics.clear_events()\n"
+        "engine.physics.set_velocity(S26_BBODY, 0, 0, 180.0)\n",
+        "step26_setup");
+
+    bool step26_hit_wall = false;
+    for (int tick = 0; tick < 4; tick++) {
+        SkiPhysicsStep(physics, &entities, 1.0f / 60.0f);
+        int evCount = 0;
+        const SkiPhysicsEvent *evs = SkiPhysicsGetEvents(physics, &evCount);
+        for (int e = 0; e < evCount; e++) {
+            if (evs[e].type == SKI_PHYS_EVENT_COLLISION_ENTER) {
+                step26_hit_wall = true;
+            }
+        }
+        SkiPhysicsClearEvents(physics);
+    }
+
+    bool step26_verify_ok = SkiLuaDoString(&luaVM,
+        "local _, _, bz = engine.physics.get_position(S26_BBODY)\n"
+        "assert(bz ~= nil and bz < 0.05)\n"
+        "assert(engine.physics.set_ccd(S26_BBODY, false))\n"
+        "assert(engine.physics.get_ccd(S26_BBODY) == false)\n"
+        "assert(engine.entity.destroy(S26_BULLET))\n"
+        "assert(engine.entity.destroy(S26_WALL))\n",
+        "step26_verify");
+    SkiEntitiesFlushDestroy(&entities);
+
+    bool step26_ok = step26_setup_ok && step26_hit_wall && step26_verify_ok && !SkiLuaHasError(&luaVM);
+    all_ok &= step26_ok;
+    printf("[Ski] Step 26 headless music & CCD:   music=%s, ccd_blocked=%s\n",
+           step26_setup_ok ? "OK" : "FAIL",
+           (step26_hit_wall && step26_verify_ok) ? "OK" : "FAIL");
+
+    // -------------------------------------------------------------------------
     // Clean Reverse-Order Teardown
     // -------------------------------------------------------------------------
     SkiLuaShutdown(&luaVM);

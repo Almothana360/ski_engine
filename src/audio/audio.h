@@ -53,6 +53,18 @@ typedef struct SkiLoopSlot {
     float pitch;
 } SkiLoopSlot;
 
+typedef struct SkiMusicDeck {
+    bool loaded;
+    bool playing;
+    bool paused;
+    bool loop;
+    float base_volume;   // Per-track volume (0.0 - 1.0)
+    float fade_weight;   // Crossfade envelope (0.0 - 1.0)
+    float fade_speed;    // Envelope change per second (+fade in, -fade out)
+    Music stream;
+    char path[SKI_PATH_MAX];
+} SkiMusicDeck;
+
 typedef struct SkiAudio {
     bool headless;
     bool device_ready;
@@ -69,6 +81,10 @@ typedef struct SkiAudio {
     SkiLoopSlot loops[SKI_MAX_LOOPS];
     int active_sound_count;
     int active_loop_count;
+
+    float music_volume;
+    SkiMusicDeck music[2];   // Dual decks for seamless crossfading
+    int active_music_deck;
 } SkiAudio;
 
 // Lifecycle
@@ -104,5 +120,13 @@ bool SkiAudioSetLoopPosition(SkiAudio *audio, SkiLoopId id, Vector3 pos);
 bool SkiAudioIsLoopValid(const SkiAudio *audio, SkiLoopId id);
 bool SkiAudioStopLoop(SkiAudio *audio, SkiLoopId id);
 void SkiAudioStopAllLoops(SkiAudio *audio);
+
+// Streaming background music (separate bus from SFX, with crossfade support)
+void SkiAudioSetMusicVolume(SkiAudio *audio, float volume);
+bool SkiAudioPlayMusic(SkiAudio *audio, const char *rel_path, float volume, bool loop, float fade_sec);
+void SkiAudioStopMusic(SkiAudio *audio, float fade_sec);
+void SkiAudioPauseMusic(SkiAudio *audio, bool paused);
+bool SkiAudioIsMusicPlaying(const SkiAudio *audio);
+const char *SkiAudioGetMusicPath(const SkiAudio *audio);
 
 #endif

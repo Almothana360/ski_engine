@@ -471,6 +471,7 @@ static int LuaPhysicsAttach(lua_State *L) {
     desc.is_trigger      = ReadOptFieldBool(L,  2, "is_trigger",      desc.is_trigger);
     desc.lock_rotation   = ReadOptFieldBool(L,  2, "lock_rotation",   desc.lock_rotation);
     desc.allow_sleeping  = ReadOptFieldBool(L,  2, "allow_sleeping",  desc.allow_sleeping);
+    desc.ccd             = ReadOptFieldBool(L,  2, "ccd",             desc.ccd);
 
     SkiBodyId bid = SkiPhysicsAttachBody(ctx->physics, ctx->entities, ctx->assets, eid, desc);
     if (!SKI_HANDLE_VALID(bid)) lua_pushnil(L);
@@ -633,6 +634,22 @@ static int LuaPhysicsSetGravityFactor(lua_State *L) {
     SkiBodyId bid = ReadBodyId(L, 1);
     float f = (float)luaL_checknumber(L, 2);
     lua_pushboolean(L, SkiPhysicsSetGravityFactor(ctx->physics, bid, f) ? 1 : 0);
+    return 1;
+}
+
+static int LuaPhysicsSetCCD(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->physics) return luaL_error(L, "engine.physics unavailable");
+    SkiBodyId bid = ReadBodyId(L, 1);
+    bool enabled  = (lua_toboolean(L, 2) != 0);
+    lua_pushboolean(L, SkiPhysicsSetCCD(ctx->physics, bid, enabled) ? 1 : 0);
+    return 1;
+}
+
+static int LuaPhysicsGetCCD(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    SkiBodyId bid = ReadBodyId(L, 1);
+    lua_pushboolean(L, (ctx && ctx->physics && SkiPhysicsGetCCD(ctx->physics, bid)) ? 1 : 0);
     return 1;
 }
 
@@ -1366,6 +1383,8 @@ bool SkiLuaBindGameplay(SkiLuaVM *vm) {
         { "raycast",              LuaPhysicsRaycast },
         { "overlap_sphere",       LuaPhysicsOverlapSphere },
         { "stats",                LuaPhysicsStats },
+        { "set_ccd",              LuaPhysicsSetCCD },
+        { "get_ccd",              LuaPhysicsGetCCD },
         { NULL, NULL }
     };
 
