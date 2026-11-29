@@ -2,5 +2,5 @@
 cmake-build-debug
 dist
 cmake-build-shipping
-
+art_source
 /games/ski_survivors/saves/profile.json
