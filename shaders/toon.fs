@@ -147,7 +147,7 @@ void main() {
     vec4 rampSample = texture(toonRamp, vec2(rampU, 0.5));
     float diffuse = rampSample.a;
 
-    vec3 color = baseColor * (rampSample.rgb * 1.08);
+    vec3 color = baseColor * rampSample.rgb;
 
     // 2. Ground bounce light on shaded undersides of objects
     if (isGround == 0) {
@@ -227,12 +227,13 @@ void main() {
                 pointAccum += pointLightColorInt[i].rgb * (pointLightColorInt[i].a * celAtt * pNdotL);
             }
         }
-        color += baseColor * pointAccum;
+        pointAccum = pointAccum / (vec3(1.0) + pointAccum * 0.90);
+        color += baseColor * pointAccum * 0.80;
     }
 
     // 7. Per-entity emissive boost (keeps bolts, blades & crystals glowing in shadow/night)
     if (emissiveStrength > 0.001) {
-        vec3 glowCol = baseColor * (1.0 + emissiveStrength);
+        vec3 glowCol = baseColor * (1.0 + emissiveStrength * 0.45);
         color = mix(color, glowCol, clamp(emissiveStrength, 0.0, 1.0));
     }
 
