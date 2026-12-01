@@ -49,13 +49,18 @@ typedef struct SkiEntity {
 
     Vector3 position;
     Vector3 rotation;       // Euler degrees (pitch, yaw, roll)
+    Vector3 prev_position;  // Snapshot before fixed physics tick (for 144 Hz interpolation)
+    Vector3 prev_rotation;  // Snapshot before fixed physics tick
     Vector3 scale;
     Color tint;
 
-    // Per-entity toon finish
+    // Per-entity toon finish & combat VFX
     float spec_strength;
     float spec_shininess;
     float rim_strength;
+    float emissive;         // 0.0 = standard toon, >0 = unshadowed glow boost
+    float hit_flash;        // 0.0 - 1.0 post-lighting arcade flash
+    Vector3 hit_flash_color;
 
     // CPU animation playback state (for rigged .glb models)
     int anim_index;
@@ -68,6 +73,7 @@ typedef void (*SkiEntityDestroyCallback)(SkiEntityId id, SkiBodyId body_id, void
 
 typedef struct SkiEntityPool {
     bool headless;
+    float render_alpha;            // Fixed-step interpolation factor [0..1]
     SkiEntity *slots;              // Heap-allocated [SKI_MAX_ENTITIES]
     uint16_t *free_stack;          // Heap-allocated O(1) free slot stack
     int free_top;
@@ -100,6 +106,10 @@ bool SkiEntitiesIsValid(const SkiEntityPool *pool, SkiEntityId id);
 SkiEntity *SkiEntitiesGet(SkiEntityPool *pool, SkiEntityId id);
 const SkiEntity *SkiEntitiesGetConst(const SkiEntityPool *pool, SkiEntityId id);
 
+// Transform interpolation helpers (eliminates 60 Hz physics vs 144 Hz display stutter)
+void SkiEntitiesSnapshotPrevTransforms(SkiEntityPool *pool);
+Vector3 SkiEntitiesGetRenderPosition(const SkiEntityPool *pool, SkiEntityId id);
+
 // Convenience transform & appearance setters
 bool SkiEntitiesSetPosition(SkiEntityPool *pool, SkiEntityId id, Vector3 pos);
 bool SkiEntitiesSetRotation(SkiEntityPool *pool, SkiEntityId id, Vector3 eulerDeg);
@@ -107,6 +117,8 @@ bool SkiEntitiesSetScale(SkiEntityPool *pool, SkiEntityId id, Vector3 scale);
 bool SkiEntitiesSetTint(SkiEntityPool *pool, SkiEntityId id, Color tint);
 bool SkiEntitiesSetMaterialFinish(SkiEntityPool *pool, SkiEntityId id,
                                   float specStrength, float specShininess, float rimStrength);
+bool SkiEntitiesSetEmissive(SkiEntityPool *pool, SkiEntityId id, float strength);
+bool SkiEntitiesSetHitFlash(SkiEntityPool *pool, SkiEntityId id, float amount, Vector3 color);
 bool SkiEntitiesSetFlags(SkiEntityPool *pool, SkiEntityId id, uint32_t flags);
 bool SkiEntitiesSetBody(SkiEntityPool *pool, SkiEntityId id, SkiBodyId body_id);
 bool SkiEntitiesPlayAnimation(SkiEntityPool *pool, SkiEntityId id, int anim_index, bool loop, float fps);

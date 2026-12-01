@@ -232,25 +232,36 @@ bool SkiShadersReload(SkiShaderBundle *b, const SkiPaths *paths, Shader defaultS
     b->toon.locs[SHADER_LOC_MATRIX_NORMAL] = GetShaderLocation(b->toon, "matNormal");
     b->toon.locs[SHADER_LOC_MAP_DIFFUSE]   = GetShaderLocation(b->toon, "texture0");
 
+    int plPosLoc = GetShaderLocation(b->toon, "pointLightPosRadius");
+    if (plPosLoc < 0) plPosLoc = GetShaderLocation(b->toon, "pointLightPosRadius[0]");
+    int plColLoc = GetShaderLocation(b->toon, "pointLightColorInt");
+    if (plColLoc < 0) plColLoc = GetShaderLocation(b->toon, "pointLightColorInt[0]");
+
     b->toonLoc = (SkiToonUniforms){
-        .lightDir          = GetShaderLocation(b->toon, "lightDir"),
-        .sunColor          = GetShaderLocation(b->toon, "sunColor"),
-        .horizonColor      = GetShaderLocation(b->toon, "horizonColor"),
-        .groundBounceColor = GetShaderLocation(b->toon, "groundBounceColor"),
-        .viewPos           = GetShaderLocation(b->toon, "viewPos"),
-        .time              = GetShaderLocation(b->toon, "time"),
-        .fogStart          = GetShaderLocation(b->toon, "fogStart"),
-        .fogDensity        = GetShaderLocation(b->toon, "fogDensity"),
-        .fogEnabled        = GetShaderLocation(b->toon, "fogEnabled"),
-        .specStrength      = GetShaderLocation(b->toon, "specStrength"),
-        .specShininess     = GetShaderLocation(b->toon, "specShininess"),
-        .rimStrength       = GetShaderLocation(b->toon, "rimStrength"),
-        .styleMode         = GetShaderLocation(b->toon, "styleMode"),
-        .isGround          = GetShaderLocation(b->toon, "isGround"),
-        .cloudsEnabled     = GetShaderLocation(b->toon, "cloudsEnabled"),
-        .lightVP           = GetShaderLocation(b->toon, "lightVP"),
-        .shadowMap         = GetShaderLocation(b->toon, "shadowMap"),
-        .toonRamp          = GetShaderLocation(b->toon, "toonRamp")
+        .lightDir            = GetShaderLocation(b->toon, "lightDir"),
+        .sunColor            = GetShaderLocation(b->toon, "sunColor"),
+        .horizonColor        = GetShaderLocation(b->toon, "horizonColor"),
+        .groundBounceColor   = GetShaderLocation(b->toon, "groundBounceColor"),
+        .viewPos             = GetShaderLocation(b->toon, "viewPos"),
+        .time                = GetShaderLocation(b->toon, "time"),
+        .fogStart            = GetShaderLocation(b->toon, "fogStart"),
+        .fogDensity          = GetShaderLocation(b->toon, "fogDensity"),
+        .fogEnabled          = GetShaderLocation(b->toon, "fogEnabled"),
+        .specStrength        = GetShaderLocation(b->toon, "specStrength"),
+        .specShininess       = GetShaderLocation(b->toon, "specShininess"),
+        .rimStrength         = GetShaderLocation(b->toon, "rimStrength"),
+        .styleMode           = GetShaderLocation(b->toon, "styleMode"),
+        .isGround            = GetShaderLocation(b->toon, "isGround"),
+        .cloudsEnabled       = GetShaderLocation(b->toon, "cloudsEnabled"),
+        .emissiveStrength    = GetShaderLocation(b->toon, "emissiveStrength"),
+        .hitFlash            = GetShaderLocation(b->toon, "hitFlash"),
+        .hitFlashColor       = GetShaderLocation(b->toon, "hitFlashColor"),
+        .pointLightCount     = GetShaderLocation(b->toon, "pointLightCount"),
+        .pointLightPosRadius = plPosLoc,
+        .pointLightColorInt  = plColLoc,
+        .lightVP             = GetShaderLocation(b->toon, "lightVP"),
+        .shadowMap           = GetShaderLocation(b->toon, "shadowMap"),
+        .toonRamp            = GetShaderLocation(b->toon, "toonRamp")
     };
 
     b->skyLoc = (SkiSkyUniforms){
@@ -295,6 +306,11 @@ bool SkiShadersReload(SkiShaderBundle *b, const SkiPaths *paths, Shader defaultS
     SetShaderValue(b->toon, b->toonLoc.fogEnabled, &fogEnabled, SHADER_UNIFORM_INT);
     SetShaderValue(b->toon, b->toonLoc.shadowMap, &shadowSlot, SHADER_UNIFORM_INT);
     SetShaderValue(b->toon, b->toonLoc.toonRamp, &rampSlot, SHADER_UNIFORM_INT);
+    int zeroLights = 0;
+    if (b->toonLoc.pointLightCount >= 0) {
+        SetShaderValue(b->toon, b->toonLoc.pointLightCount, &zeroLights, SHADER_UNIFORM_INT);
+    }
+    SkiShadersSetEntityFx(b, 0.0f, 0.0f, (Vector3){ 1.0f, 1.0f, 1.0f });
 
     SetShaderValue(b->sky, b->skyLoc.horizonColor, horizonColor, SHADER_UNIFORM_VEC3);
     SetShaderValue(b->sky, b->skyLoc.midSkyColor, midSkyColor, SHADER_UNIFORM_VEC3);
@@ -327,6 +343,20 @@ void SkiShadersSetMaterialFinish(const SkiShaderBundle *b,
     SetShaderValue(b->toon, b->toonLoc.specShininess, &specShininess, SHADER_UNIFORM_FLOAT);
     SetShaderValue(b->toon, b->toonLoc.rimStrength, &rimStrength, SHADER_UNIFORM_FLOAT);
     SetShaderValue(b->toon, b->toonLoc.isGround, &isGround, SHADER_UNIFORM_INT);
+}
+
+void SkiShadersSetEntityFx(const SkiShaderBundle *b,
+                           float emissiveStrength, float hitFlash, Vector3 hitFlashColor) {
+    if (!b || !b->loaded) return;
+    if (b->toonLoc.emissiveStrength >= 0) {
+        SetShaderValue(b->toon, b->toonLoc.emissiveStrength, &emissiveStrength, SHADER_UNIFORM_FLOAT);
+    }
+    if (b->toonLoc.hitFlash >= 0) {
+        SetShaderValue(b->toon, b->toonLoc.hitFlash, &hitFlash, SHADER_UNIFORM_FLOAT);
+    }
+    if (b->toonLoc.hitFlashColor >= 0) {
+        SetShaderValue(b->toon, b->toonLoc.hitFlashColor, &hitFlashColor, SHADER_UNIFORM_VEC3);
+    }
 }
 
 void SkiShadersBindExtraTextures(RenderTexture2D shadowMap, Texture2D toonRamp) {

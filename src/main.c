@@ -800,6 +800,52 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
            (step26_hit_wall && step26_verify_ok) ? "OK" : "FAIL");
 
     // -------------------------------------------------------------------------
+    // Step 27: Transform Interpolation, Hit-Flash, Emissive & Cel Point Lights
+    // -------------------------------------------------------------------------
+    bool step27_lua_ok = SkiLuaDoString(&luaVM,
+        "S27_E = engine.entity.spawn({ position = { 0, 2, 0 }, emissive = 1.25 })\n"
+        "assert(S27_E ~= nil)\n"
+        "assert(engine.entity.set_hit_flash(S27_E, 0.85, 'gold'))\n"
+        "assert(engine.entity.set_emissive(S27_E, 1.5))\n"
+        "S27_B = engine.physics.attach(S27_E, { shape = 'sphere', motion = 'dynamic', radius = 0.3, gravity_factor = 0 })\n"
+        "engine.physics.set_velocity(S27_B, 60.0, 0.0, 0.0)\n"
+        "engine.env.clear_point_lights()\n"
+        "assert(engine.env.add_point_light(1, 2, 3, 'yellow', 8.0, 1.4))\n",
+        "step27_setup");
+
+    SkiEntitiesSnapshotPrevTransforms(&entities);
+    SkiPhysicsStep(physics, &entities, 1.0f / 60.0f);
+    entities.render_alpha = 0.5f;
+
+    bool step27_interp_ok = false;
+    {
+        SkiEntityId s27_id = SKI_INVALID_ENTITY;
+        for (int i = 0; i <= entities.highest_used_slot; i++) {
+            if (entities.slots[i].occupied && !entities.slots[i].pending_destroy &&
+                entities.slots[i].emissive > 1.4f && entities.slots[i].hit_flash > 0.8f) {
+                s27_id = (SkiEntityId){ SkiHandlePack((uint16_t)i, entities.slots[i].generation) };
+                break;
+            }
+        }
+        Vector3 mid = SkiEntitiesGetRenderPosition(&entities, s27_id);
+        step27_interp_ok = SKI_HANDLE_VALID(s27_id) && (mid.x > 0.40f && mid.x < 0.60f);
+    }
+    bool step27_lights_ok = (env.point_light_count == 1);
+
+    SkiLuaDoString(&luaVM,
+        "engine.env.clear_point_lights()\n"
+        "assert(engine.entity.destroy(S27_E))\n",
+        "step27_cleanup");
+    SkiEntitiesFlushDestroy(&entities);
+
+    bool step27_ok = step27_lua_ok && step27_interp_ok && step27_lights_ok && !SkiLuaHasError(&luaVM);
+    all_ok &= step27_ok;
+    printf("[Ski] Step 27 headless interp & FX:   lua=%s, interp=%s, lights=%s\n",
+           step27_lua_ok ? "OK" : "FAIL",
+           step27_interp_ok ? "OK" : "FAIL",
+           step27_lights_ok ? "OK" : "FAIL");
+
+    // -------------------------------------------------------------------------
     // Clean Reverse-Order Teardown
     // -------------------------------------------------------------------------
     SkiLuaShutdown(&luaVM);
@@ -974,6 +1020,7 @@ int main(int argc, char **argv) {
 
         if (SkiGameRunnerUpdate(&runner, &luaVM, dt)) {
             fixedAccum = 0.0f;
+            entities.render_alpha = 1.0f;
         }
         if (runner.status_timer > 0.0f && runner.status_note[0] != '\0') {
             snprintf(statusMsg, sizeof(statusMsg), "%s", runner.status_note);
@@ -993,10 +1040,12 @@ int main(int argc, char **argv) {
                 if (!paused) {
                     fixedAccum += gameDt;
                     while (fixedAccum >= fixedDt) {
+                        SkiEntitiesSnapshotPrevTransforms(&entities);
                         SkiSceneFixedUpdate(&scenes, fixedDt);
                         SkiPhysicsStep(physics, &entities, fixedDt);
                         fixedAccum -= fixedDt;
                     }
+                    entities.render_alpha = Clamp(fixedAccum / fixedDt, 0.0f, 1.0f);
                     SkiSceneUpdate(&scenes, gameDt);
                     SkiEntitiesUpdateAnimations(&entities, &assets, gameDt);
                     SkiEnvUpdate(&env, gameDt);

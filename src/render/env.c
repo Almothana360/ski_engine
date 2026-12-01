@@ -195,6 +195,23 @@ void SkiEnvSetToonRamp(SkiEnv *env, const Vector4 bands[4]) {
     env->ramp_dirty = true;
 }
 
+void SkiEnvClearPointLights(SkiEnv *env) {
+    if (!env) return;
+    env->point_light_count = 0;
+}
+
+bool SkiEnvAddPointLight(SkiEnv *env, Vector3 pos, Vector3 color, float radius, float intensity) {
+    if (!env || env->point_light_count >= SKI_MAX_POINT_LIGHTS) return false;
+    if (radius <= 0.01f || intensity <= 0.001f) return false;
+
+    SkiPointLight *pl = &env->point_lights[env->point_light_count++];
+    pl->position  = pos;
+    pl->radius    = radius;
+    pl->color     = color;
+    pl->intensity = Clamp(intensity, 0.0f, 8.0f);
+    return true;
+}
+
 void SkiEnvUpdate(SkiEnv *env, float dt) {
     if (!env) return;
     env->time += dt;
@@ -263,6 +280,36 @@ void SkiEnvPushUniforms(const SkiEnv *env, const SkiShaderBundle *shaders, Vecto
     SetShaderValue(shaders->toon, shaders->toonLoc.styleMode, &styleMode, SHADER_UNIFORM_INT);
     SetShaderValue(shaders->toon, shaders->toonLoc.cloudsEnabled, &cloudsFlag, SHADER_UNIFORM_INT);
     SetShaderValueMatrix(shaders->toon, shaders->toonLoc.lightVP, lightVP);
+
+    int plCount = env->point_light_count;
+    if (plCount > SKI_MAX_POINT_LIGHTS) plCount = SKI_MAX_POINT_LIGHTS;
+    if (shaders->toonLoc.pointLightCount >= 0) {
+        SetShaderValue(shaders->toon, shaders->toonLoc.pointLightCount, &plCount, SHADER_UNIFORM_INT);
+    }
+    if (plCount > 0) {
+        float posRad[SKI_MAX_POINT_LIGHTS * 4];
+        float colInt[SKI_MAX_POINT_LIGHTS * 4];
+        for (int i = 0; i < plCount; i++) {
+            const SkiPointLight *pl = &env->point_lights[i];
+            posRad[i * 4 + 0] = pl->position.x;
+            posRad[i * 4 + 1] = pl->position.y;
+            posRad[i * 4 + 2] = pl->position.z;
+            posRad[i * 4 + 3] = pl->radius;
+
+            colInt[i * 4 + 0] = pl->color.x;
+            colInt[i * 4 + 1] = pl->color.y;
+            colInt[i * 4 + 2] = pl->color.z;
+            colInt[i * 4 + 3] = pl->intensity;
+        }
+        if (shaders->toonLoc.pointLightPosRadius >= 0) {
+            SetShaderValueV(shaders->toon, shaders->toonLoc.pointLightPosRadius,
+                            posRad, SHADER_UNIFORM_VEC4, plCount);
+        }
+        if (shaders->toonLoc.pointLightColorInt >= 0) {
+            SetShaderValueV(shaders->toon, shaders->toonLoc.pointLightColorInt,
+                            colInt, SHADER_UNIFORM_VEC4, plCount);
+        }
+    }
 
     // Outline shader uniforms
     SetShaderValue(shaders->outline, shaders->outLoc.viewPos, &viewPos, SHADER_UNIFORM_VEC3);

@@ -164,6 +164,38 @@ static Color ReadColorValue(lua_State *L, int idx, Color def_col) {
     return out;
 }
 
+static Vector3 ReadRgb01Value(lua_State *L, int idx, Vector3 def_val) {
+    if (lua_isnoneornil(L, idx)) return def_val;
+    int abs_idx = lua_absindex(L, idx);
+
+    if (lua_isstring(L, abs_idx)) {
+        Color c = ReadColorValue(L, abs_idx, WHITE);
+        return (Vector3){ c.r / 255.0f, c.g / 255.0f, c.b / 255.0f };
+    }
+    if (!lua_istable(L, abs_idx)) return def_val;
+
+    Vector3 out = def_val;
+    lua_getfield(L, abs_idx, "r");
+    if (lua_isnumber(L, -1)) out.x = (float)lua_tonumber(L, -1);
+    else { lua_rawgeti(L, abs_idx, 1); if (lua_isnumber(L, -1)) out.x = (float)lua_tonumber(L, -1); lua_pop(L, 1); }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "g");
+    if (lua_isnumber(L, -1)) out.y = (float)lua_tonumber(L, -1);
+    else { lua_rawgeti(L, abs_idx, 2); if (lua_isnumber(L, -1)) out.y = (float)lua_tonumber(L, -1); lua_pop(L, 1); }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "b");
+    if (lua_isnumber(L, -1)) out.z = (float)lua_tonumber(L, -1);
+    else { lua_rawgeti(L, abs_idx, 3); if (lua_isnumber(L, -1)) out.z = (float)lua_tonumber(L, -1); lua_pop(L, 1); }
+    lua_pop(L, 1);
+
+    if (out.x > 1.0f || out.y > 1.0f || out.z > 1.0f) {
+        out.x /= 255.0f; out.y /= 255.0f; out.z /= 255.0f;
+    }
+    return out;
+}
+
 static bool ReadOptFieldBool(lua_State *L, int tbl_idx, const char *field, bool def_val) {
     bool out = def_val;
     lua_getfield(L, tbl_idx, field);
@@ -514,6 +546,10 @@ static int LuaEntitySpawn(lua_State *L) {
     }
 
     SkiEntityId id = SkiEntitiesSpawn(ctx->entities, desc);
+    if (SKI_HANDLE_VALID(id) && lua_gettop(L) >= 1 && lua_istable(L, 1)) {
+        float emis = ReadOptFieldFloat(L, 1, "emissive", 0.0f);
+        if (emis > 0.0f) SkiEntitiesSetEmissive(ctx->entities, id, emis);
+    }
     if (!SKI_HANDLE_VALID(id)) lua_pushnil(L);
     else lua_pushinteger(L, (lua_Integer)id.raw);
     return 1;
@@ -651,6 +687,39 @@ static int LuaEntitySetMaterialFinish(lua_State *L) {
     float shin = (float)luaL_checknumber(L, 3);
     float rim  = (float)luaL_checknumber(L, 4);
     lua_pushboolean(L, SkiEntitiesSetMaterialFinish(ctx->entities, id, spec, shin, rim) ? 1 : 0);
+    return 1;
+}
+
+// engine.entity.set_emissive(id, strength) -> bool
+static int LuaEntitySetEmissive(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->entities) return luaL_error(L, "engine.entity unavailable");
+    SkiEntityId id = ReadEntityId(L, 1);
+    float strength = (float)luaL_checknumber(L, 2);
+    lua_pushboolean(L, SkiEntitiesSetEmissive(ctx->entities, id, strength) ? 1 : 0);
+    return 1;
+}
+
+// engine.entity.set_hit_flash(id, amount [, color]) -> bool
+static int LuaEntitySetHitFlash(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->entities) return luaL_error(L, "engine.entity unavailable");
+    SkiEntityId id = ReadEntityId(L, 1);
+    float amount   = (float)luaL_checknumber(L, 2);
+    Vector3 col    = { 1.0f, 1.0f, 1.0f };
+    if (lua_gettop(L) >= 5 && lua_isnumber(L, 3)) {
+        col = (Vector3){
+            (float)luaL_checknumber(L, 3),
+            (float)luaL_checknumber(L, 4),
+            (float)luaL_checknumber(L, 5)
+        };
+        if (col.x > 1.0f || col.y > 1.0f || col.z > 1.0f) {
+            col.x /= 255.0f; col.y /= 255.0f; col.z /= 255.0f;
+        }
+    } else if (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) {
+        col = ReadRgb01Value(L, 3, col);
+    }
+    lua_pushboolean(L, SkiEntitiesSetHitFlash(ctx->entities, id, amount, col) ? 1 : 0);
     return 1;
 }
 
@@ -1200,6 +1269,8 @@ bool SkiLuaBindWorld(SkiLuaVM *vm) {
         { "set_tint",            LuaEntitySetTint },
         { "get_tint",            LuaEntityGetTint },
         { "set_material_finish", LuaEntitySetMaterialFinish },
+        { "set_emissive",        LuaEntitySetEmissive },
+        { "set_hit_flash",       LuaEntitySetHitFlash },
         { "set_visible",         LuaEntitySetVisible },
         { "set_persistent",      LuaEntitySetPersistent },
         { "set_flags",           LuaEntitySetFlags },

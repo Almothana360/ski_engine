@@ -49,6 +49,42 @@ static void ComputeAxisAngle(Vector3 eulerDeg, Vector3 *outAxis, float *outAngle
     *outAngleDeg = angleRad * RAD2DEG;
 }
 
+static void ComputeInterpolatedTransform(const SkiEntityPool *pool, const SkiEntity *e,
+                                         Vector3 *outPos, Vector3 *outAxis, float *outAngleDeg) {
+    float alpha = (pool && SKI_HANDLE_VALID(e->body_id))
+        ? Clamp(pool->render_alpha, 0.0f, 1.0f)
+        : 1.0f;
+
+    if (alpha >= 0.999f) {
+        *outPos = e->position;
+        ComputeAxisAngle(e->rotation, outAxis, outAngleDeg);
+        return;
+    }
+
+    *outPos = Vector3Lerp(e->prev_position, e->position, alpha);
+
+    if (Vector3DistanceSqr(e->prev_rotation, e->rotation) < 1e-5f) {
+        ComputeAxisAngle(e->rotation, outAxis, outAngleDeg);
+    } else {
+        Quaternion qPrev = QuaternionFromEuler(e->prev_rotation.x * DEG2RAD,
+                                               e->prev_rotation.y * DEG2RAD,
+                                               e->prev_rotation.z * DEG2RAD);
+        Quaternion qCurr = QuaternionFromEuler(e->rotation.x * DEG2RAD,
+                                               e->rotation.y * DEG2RAD,
+                                               e->rotation.z * DEG2RAD);
+        Quaternion qInterp = QuaternionSlerp(qPrev, qCurr, alpha);
+        Vector3 axis = { 0.0f, 1.0f, 0.0f };
+        float angleRad = 0.0f;
+        QuaternionToAxisAngle(qInterp, &axis, &angleRad);
+        if (Vector3LengthSqr(axis) < 1e-6f) {
+            axis = (Vector3){ 0.0f, 1.0f, 0.0f };
+            angleRad = 0.0f;
+        }
+        *outAxis     = axis;
+        *outAngleDeg = angleRad * RAD2DEG;
+    }
+}
+
 static void ApplyEntityAnimationPose(const SkiEntity *e, SkiModelAsset *asset) {
     if (!asset || !asset->animations || asset->anim_count <= 0) return;
     if (e->anim_index < 0 || e->anim_index >= asset->anim_count) return;
@@ -92,6 +128,7 @@ static void ReleaseSlotImmediate(SkiEntityPool *pool, uint16_t idx) {
 SkiEntityPool SkiEntitiesInit(bool headless) {
     SkiEntityPool pool = { 0 };
     pool.headless          = headless;
+    pool.render_alpha      = 1.0f;
     pool.slots             = (SkiEntity *)MemAlloc(SKI_MAX_ENTITIES * sizeof(SkiEntity));
     pool.free_stack        = (uint16_t *)MemAlloc(SKI_MAX_ENTITIES * sizeof(uint16_t));
     pool.destroy_queue     = (SkiEntityId *)MemAlloc(SKI_MAX_ENTITIES * sizeof(SkiEntityId));
@@ -156,6 +193,8 @@ SkiEntityId SkiEntitiesSpawn(SkiEntityPool *pool, SkiEntitySpawnDesc desc) {
     e->tag             = desc.tag;
     e->position        = desc.position;
     e->rotation        = desc.rotation;
+    e->prev_position   = desc.position;
+    e->prev_rotation   = desc.rotation;
 
     bool zeroScale = (fabsf(desc.scale.x) < 1e-6f &&
                       fabsf(desc.scale.y) < 1e-6f &&
@@ -166,10 +205,13 @@ SkiEntityId SkiEntitiesSpawn(SkiEntityPool *pool, SkiEntitySpawnDesc desc) {
                      desc.tint.b == 0 && desc.tint.a == 0);
     e->tint = zeroTint ? WHITE : desc.tint;
 
-    e->spec_strength  = (desc.spec_strength < 0.0f)   ? 0.24f : desc.spec_strength;
-    e->spec_shininess = (desc.spec_shininess <= 0.0f) ? 96.0f : desc.spec_shininess;
-    e->rim_strength   = (desc.rim_strength < 0.0f)    ? 0.22f : desc.rim_strength;
-    e->flags          = (desc.flags == 0u)
+    e->spec_strength   = (desc.spec_strength < 0.0f)   ? 0.24f : desc.spec_strength;
+    e->spec_shininess  = (desc.spec_shininess <= 0.0f) ? 96.0f : desc.spec_shininess;
+    e->rim_strength    = (desc.rim_strength < 0.0f)    ? 0.22f : desc.rim_strength;
+    e->emissive        = 0.0f;
+    e->hit_flash       = 0.0f;
+    e->hit_flash_color = (Vector3){ 1.0f, 1.0f, 1.0f };
+    e->flags           = (desc.flags == 0u)
         ? (SKI_ENTITY_VISIBLE | SKI_ENTITY_CAST_SHADOW | SKI_ENTITY_OUTLINE)
         : desc.flags;
 
@@ -247,17 +289,38 @@ const SkiEntity *SkiEntitiesGetConst(const SkiEntityPool *pool, SkiEntityId id) 
     return (e && !e->pending_destroy) ? e : NULL;
 }
 
+void SkiEntitiesSnapshotPrevTransforms(SkiEntityPool *pool) {
+    if (!pool || !pool->slots) return;
+    for (int i = 0; i <= pool->highest_used_slot; i++) {
+        SkiEntity *e = &pool->slots[i];
+        if (!e->occupied || e->pending_destroy) continue;
+        e->prev_position = e->position;
+        e->prev_rotation = e->rotation;
+    }
+}
+
+Vector3 SkiEntitiesGetRenderPosition(const SkiEntityPool *pool, SkiEntityId id) {
+    const SkiEntity *e = SkiEntitiesGetConst(pool, id);
+    if (!e) return (Vector3){ 0.0f, 0.0f, 0.0f };
+    if (!SKI_HANDLE_VALID(e->body_id) || pool->render_alpha >= 0.999f) {
+        return e->position;
+    }
+    return Vector3Lerp(e->prev_position, e->position, Clamp(pool->render_alpha, 0.0f, 1.0f));
+}
+
 bool SkiEntitiesSetPosition(SkiEntityPool *pool, SkiEntityId id, Vector3 pos) {
     SkiEntity *e = SkiEntitiesGet(pool, id);
     if (!e) return false;
-    e->position = pos;
+    e->position      = pos;
+    e->prev_position = pos;
     return true;
 }
 
 bool SkiEntitiesSetRotation(SkiEntityPool *pool, SkiEntityId id, Vector3 eulerDeg) {
     SkiEntity *e = SkiEntitiesGet(pool, id);
     if (!e) return false;
-    e->rotation = eulerDeg;
+    e->rotation      = eulerDeg;
+    e->prev_rotation = eulerDeg;
     return true;
 }
 
@@ -282,6 +345,21 @@ bool SkiEntitiesSetMaterialFinish(SkiEntityPool *pool, SkiEntityId id,
     e->spec_strength  = fmaxf(0.0f, specStrength);
     e->spec_shininess = fmaxf(1.0f, specShininess);
     e->rim_strength   = fmaxf(0.0f, rimStrength);
+    return true;
+}
+
+bool SkiEntitiesSetEmissive(SkiEntityPool *pool, SkiEntityId id, float strength) {
+    SkiEntity *e = SkiEntitiesGet(pool, id);
+    if (!e) return false;
+    e->emissive = Clamp(strength, 0.0f, 4.0f);
+    return true;
+}
+
+bool SkiEntitiesSetHitFlash(SkiEntityPool *pool, SkiEntityId id, float amount, Vector3 color) {
+    SkiEntity *e = SkiEntitiesGet(pool, id);
+    if (!e) return false;
+    e->hit_flash       = Clamp(amount, 0.0f, 1.0f);
+    e->hit_flash_color = color;
     return true;
 }
 
@@ -388,10 +466,10 @@ void SkiEntitiesDrawShadowPass(const SkiEntityPool *pool, SkiAssetCache *assets,
             asset->model.materials[m].shader = shaders->shadowDepth;
         }
 
-        Vector3 axis;
+        Vector3 drawPos, axis;
         float angleDeg;
-        ComputeAxisAngle(e->rotation, &axis, &angleDeg);
-        DrawModelEx(asset->model, e->position, axis, angleDeg, e->scale, WHITE);
+        ComputeInterpolatedTransform(pool, e, &drawPos, &axis, &angleDeg);
+        DrawModelEx(asset->model, drawPos, axis, angleDeg, e->scale, WHITE);
     }
 }
 
@@ -399,9 +477,12 @@ void SkiEntitiesDrawToonPass(const SkiEntityPool *pool, SkiAssetCache *assets,
                              const SkiShaderBundle *shaders) {
     if (!pool || pool->headless || !pool->slots || !assets || !shaders || !shaders->loaded) return;
 
-    float lastSpec = -1.0f;
-    float lastShin = -1.0f;
-    float lastRim  = -1.0f;
+    float lastSpec  = -1.0f;
+    float lastShin  = -1.0f;
+    float lastRim   = -1.0f;
+    float lastEmis  = -1.0f;
+    float lastFlash = -1.0f;
+    Vector3 lastFlashCol = { -1.0f, -1.0f, -1.0f };
 
     for (int i = 0; i <= pool->highest_used_slot; i++) {
         const SkiEntity *e = &pool->slots[i];
@@ -417,7 +498,6 @@ void SkiEntitiesDrawToonPass(const SkiEntityPool *pool, SkiAssetCache *assets,
             asset->model.materials[m].shader = shaders->toon;
         }
 
-        // Only push material uniforms when values change (saves thousands of calls for enemy swarms)
         if (fabsf(e->spec_strength - lastSpec) > 1e-4f ||
             fabsf(e->spec_shininess - lastShin) > 1e-4f ||
             fabsf(e->rim_strength - lastRim) > 1e-4f) {
@@ -427,11 +507,23 @@ void SkiEntitiesDrawToonPass(const SkiEntityPool *pool, SkiAssetCache *assets,
             lastRim  = e->rim_strength;
         }
 
-        Vector3 axis;
+        if (fabsf(e->emissive - lastEmis) > 1e-4f ||
+            fabsf(e->hit_flash - lastFlash) > 1e-4f ||
+            Vector3DistanceSqr(e->hit_flash_color, lastFlashCol) > 1e-5f) {
+            SkiShadersSetEntityFx(shaders, e->emissive, e->hit_flash, e->hit_flash_color);
+            lastEmis     = e->emissive;
+            lastFlash    = e->hit_flash;
+            lastFlashCol = e->hit_flash_color;
+        }
+
+        Vector3 drawPos, axis;
         float angleDeg;
-        ComputeAxisAngle(e->rotation, &axis, &angleDeg);
-        DrawModelEx(asset->model, e->position, axis, angleDeg, e->scale, e->tint);
+        ComputeInterpolatedTransform(pool, e, &drawPos, &axis, &angleDeg);
+        DrawModelEx(asset->model, drawPos, axis, angleDeg, e->scale, e->tint);
     }
+
+    // Reset per-entity FX so subsequent toon particle draws stay unaffected
+    SkiShadersSetEntityFx(shaders, 0.0f, 0.0f, (Vector3){ 1.0f, 1.0f, 1.0f });
 }
 
 void SkiEntitiesDrawOutlinePass(const SkiEntityPool *pool, SkiAssetCache *assets,
@@ -447,7 +539,10 @@ void SkiEntitiesDrawOutlinePass(const SkiEntityPool *pool, SkiAssetCache *assets
         if (!(e->flags & SKI_ENTITY_VISIBLE) || !(e->flags & SKI_ENTITY_OUTLINE)) continue;
 
         SkiModelAsset *asset = SkiAssetsGetModel(assets, e->model_id);
-        if (!asset || !asset->has_outline || asset->outline_model.meshCount <= 0) continue;
+        if (!asset || !asset->has_outline) continue;
+
+        bool useAnimatedModel = (asset->animations != NULL && asset->anim_count > 0 && e->anim_index >= 0);
+        if (!useAnimatedModel && asset->outline_model.meshCount <= 0) continue;
 
         if (!batchStarted) {
             rlDrawRenderBatchActive();
@@ -455,12 +550,24 @@ void SkiEntitiesDrawOutlinePass(const SkiEntityPool *pool, SkiAssetCache *assets
             batchStarted = true;
         }
 
-        asset->outline_model.materials[0].shader = shaders->outline;
-
-        Vector3 axis;
+        Vector3 drawPos, axis;
         float angleDeg;
-        ComputeAxisAngle(e->rotation, &axis, &angleDeg);
-        DrawModelEx(asset->outline_model, e->position, axis, angleDeg, e->scale, e->tint);
+        ComputeInterpolatedTransform(pool, e, &drawPos, &axis, &angleDeg);
+
+        if (useAnimatedModel) {
+            // Draw the CPU-skinned pose so outlines track moving limbs instead of rest T-pose
+            ApplyEntityAnimationPose(e, asset);
+            for (int m = 0; m < asset->model.materialCount; m++) {
+                asset->model.materials[m].shader = shaders->outline;
+            }
+            DrawModelEx(asset->model, drawPos, axis, angleDeg, e->scale, e->tint);
+            for (int m = 0; m < asset->model.materialCount; m++) {
+                asset->model.materials[m].shader = shaders->toon;
+            }
+        } else {
+            asset->outline_model.materials[0].shader = shaders->outline;
+            DrawModelEx(asset->outline_model, drawPos, axis, angleDeg, e->scale, e->tint);
+        }
     }
 
     if (batchStarted) {

@@ -5,6 +5,8 @@
 #include "render/shaders.h"
 #include <stdbool.h>
 
+#define SKI_MAX_POINT_LIGHTS 12
+
 typedef enum SkiEnvPreset {
     SKI_ENV_DAY = 0,
     SKI_ENV_SUNSET,
@@ -16,6 +18,13 @@ typedef enum SkiStyleMode {
     SKI_STYLE_COMIC_HATCH,
     SKI_STYLE_HALFTONE
 } SkiStyleMode;
+
+typedef struct SkiPointLight {
+    Vector3 position;
+    float radius;
+    Vector3 color;
+    float intensity;
+} SkiPointLight;
 
 typedef struct SkiEnv {
     bool headless;
@@ -61,6 +70,10 @@ typedef struct SkiEnv {
     // Sky dome GPU mesh (unused in headless mode)
     Model sky_model;
     Shader default_shader;
+
+    // Dynamic cel-shaded point lights (projectiles, muzzle flashes, explosions)
+    SkiPointLight point_lights[SKI_MAX_POINT_LIGHTS];
+    int point_light_count;
 } SkiEnv;
 
 SkiEnv SkiEnvInit(const SkiShaderBundle *shaders, Shader defaultShader, bool headless);
@@ -79,6 +92,8 @@ void SkiEnvSetClouds(SkiEnv *env, bool enabled);
 void SkiEnvSetOutline(SkiEnv *env, bool enabled, float width, Vector3 color);
 void SkiEnvSetStyleMode(SkiEnv *env, int styleMode);
 void SkiEnvSetToonRamp(SkiEnv *env, const Vector4 bands[4]);
+void SkiEnvClearPointLights(SkiEnv *env);
+bool SkiEnvAddPointLight(SkiEnv *env, Vector3 pos, Vector3 color, float radius, float intensity);
 
 // Advances environment clock, sun orbit, and uploads dirty LUT changes
 void SkiEnvUpdate(SkiEnv *env, float dt);

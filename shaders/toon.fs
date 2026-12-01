@@ -27,6 +27,17 @@ uniform int styleMode;     // 0 = Clean Cel, 1 = Comic Hatching, 2 = Halftone Do
 uniform int isGround;      // 1 = procedural two-tone grass plane
 uniform int cloudsEnabled; // 1 = drifting cloud shadows
 
+// Per-entity combat VFX
+uniform float emissiveStrength;
+uniform float hitFlash;
+uniform vec3 hitFlashColor;
+
+// Dynamic cel-shaded point lights (projectiles, muzzle flashes, explosions)
+#define MAX_POINT_LIGHTS 12
+uniform int pointLightCount;
+uniform vec4 pointLightPosRadius[MAX_POINT_LIGHTS]; // xyz = world pos, w = radius
+uniform vec4 pointLightColorInt[MAX_POINT_LIGHTS];  // rgb = color, a = intensity
+
 // Directional shadow map & 1D hue-shifted toon LUT
 uniform mat4 lightVP;
 uniform sampler2D shadowMap;
@@ -105,6 +116,8 @@ float calcCloudShadow(vec3 worldPos, vec3 L) {
 
 void main() {
     vec4 texel = texture(texture0, fragTexCoord);
+    // Crisp cutout for foliage leaf cards (untextured primitives/smoke have texel.a == 1.0)
+    if (texel.a < 0.5) discard;
     float outAlpha = texel.a * colDiffuse.a;
     if (outAlpha < 0.05) discard;
 
@@ -194,7 +207,41 @@ void main() {
         color += vec3(0.58, 0.80, 1.0) * shadowRimBand * (rimStrength * 0.55);
     }
 
-    // 6. Aerial daytime distance fog seamlessly blending distant ground into horizon sky
+    // 6. Dynamic 2-band cel point lights (projectiles, flashes, explosions)
+    if (pointLightCount > 0) {
+        vec3 pointAccum = vec3(0.0);
+        int pCount = min(pointLightCount, MAX_POINT_LIGHTS);
+        for (int i = 0; i < pCount; i++) {
+            vec3 toLight = pointLightPosRadius[i].xyz - fragPosition;
+            float pDist = length(toLight);
+            float pRad = max(pointLightPosRadius[i].w, 0.001);
+            if (pDist < pRad) {
+                float att = 1.0 - (pDist / pRad);
+                att = att * att;
+                float celAtt = smoothstep(0.06, 0.11, att) * 0.42
+                             + smoothstep(0.38, 0.46, att) * 0.58;
+                vec3 pDir = toLight / max(pDist, 0.0001);
+                float pNdotL = (isGround == 1)
+                    ? clamp(dot(N, pDir) * 0.65 + 0.35, 0.35, 1.0)
+                    : clamp(dot(N, pDir) * 0.70 + 0.30, 0.20, 1.0);
+                pointAccum += pointLightColorInt[i].rgb * (pointLightColorInt[i].a * celAtt * pNdotL);
+            }
+        }
+        color += baseColor * pointAccum;
+    }
+
+    // 7. Per-entity emissive boost (keeps bolts, blades & crystals glowing in shadow/night)
+    if (emissiveStrength > 0.001) {
+        vec3 glowCol = baseColor * (1.0 + emissiveStrength);
+        color = mix(color, glowCol, clamp(emissiveStrength, 0.0, 1.0));
+    }
+
+    // 8. Post-lighting arcade hit-frame flash (pure flash even in deep shadow)
+    if (hitFlash > 0.001) {
+        color = mix(color, hitFlashColor, clamp(hitFlash, 0.0, 1.0));
+    }
+
+    // 9. Aerial daytime distance fog seamlessly blending distant ground into horizon sky
     if (fogEnabled == 1) {
         float fogFactor = 1.0 - exp(-pow(max(dist - fogStart, 0.0) * fogDensity, 2.0));
         float sunScatter = pow(max(dot(viewDir, L), 0.0), 6.0);

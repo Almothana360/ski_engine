@@ -42,9 +42,8 @@ static Vector3 ComputeOffsetFromOrbitAngles(float yawDeg, float pitchDeg, float 
 
 static Vector3 ResolveFollowAnchor(const SkiCameraCtrl *cam, const SkiEntityPool *entities) {
     if (entities && SKI_HANDLE_VALID(cam->follow_entity)) {
-        const SkiEntity *e = SkiEntitiesGetConst(entities, cam->follow_entity);
-        if (e) {
-            return e->position;
+        if (SkiEntitiesIsValid(entities, cam->follow_entity)) {
+            return SkiEntitiesGetRenderPosition(entities, cam->follow_entity);
         }
     }
     return cam->anchor_pos;

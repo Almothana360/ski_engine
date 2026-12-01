@@ -70,6 +70,7 @@ static void ResetGameSubsystemsForReload(SkiEngineContext *ctx) {
     }
 
     if (ctx->entities) {
+        ctx->entities->render_alpha = 1.0f;
         SkiEntitiesClearAll(ctx->entities);
         SkiEntitiesFlushDestroy(ctx->entities);
     }
@@ -109,6 +110,7 @@ static void ResetGameSubsystemsForReload(SkiEngineContext *ctx) {
     }
 
     if (ctx->env) {
+        SkiEnvClearPointLights(ctx->env);
         SkiEnvApplyPreset(ctx->env, SKI_ENV_DAY);
     }
 

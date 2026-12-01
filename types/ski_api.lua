@@ -146,6 +146,7 @@
 ---@field fonts integer
 
 ---@class SkiEntitySpawnDesc
+---@field emissive? number
 ---@field model? SkiAssetId
 ---@field position? SkiVec3
 ---@field rotation? SkiVec3           Euler degrees (pitch, yaw, roll)
@@ -673,6 +674,18 @@ function engine.assets.counts() end
 ---@class SkiEngineEntity
 engine.entity = {}
 
+---@param id SkiEntityId
+---@param strength number 0.0 - 4.0 unshadowed glow boost
+---@return boolean
+function engine.entity.set_emissive(id, strength) end
+
+---@overload fun(id: SkiEntityId, amount: number, r: number, g: number, b: number): boolean
+---@param id SkiEntityId
+---@param amount number 0.0 - 1.0 post-lighting hit-frame flash
+---@param color? SkiRgb01 Default white
+---@return boolean
+function engine.entity.set_hit_flash(id, amount, color) end
+
 ---@param desc_or_model? SkiEntitySpawnDesc | SkiAssetId
 ---@return SkiEntityId | nil
 function engine.entity.spawn(desc_or_model) end
@@ -1107,6 +1120,17 @@ function engine.physics.get_ccd(body_id) end
 
 ---@class SkiEngineEnv
 engine.env = {}
+
+function engine.env.clear_point_lights() end
+
+---@param x number
+---@param y number
+---@param z number
+---@param color SkiRgb01
+---@param radius? number    Default 6.0
+---@param intensity? number Default 1.0 (max 8.0)
+---@return boolean
+function engine.env.add_point_light(x, y, z, color, radius, intensity) end
 
 ---@param preset SkiEnvPreset
 function engine.env.apply_preset(preset) end

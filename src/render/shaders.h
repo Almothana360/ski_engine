@@ -24,6 +24,12 @@ typedef struct SkiToonUniforms {
     int styleMode;
     int isGround;
     int cloudsEnabled;
+    int emissiveStrength;
+    int hitFlash;
+    int hitFlashColor;
+    int pointLightCount;
+    int pointLightPosRadius;
+    int pointLightColorInt;
     int lightVP;
     int shadowMap;
     int toonRamp;
@@ -81,6 +87,8 @@ void SkiShadersUnload(SkiShaderBundle *b);
 void SkiShadersSetMaterialFinish(const SkiShaderBundle *b,
                                  float specStrength, float specShininess,
                                  float rimStrength, int isGround);
+void SkiShadersSetEntityFx(const SkiShaderBundle *b,
+                           float emissiveStrength, float hitFlash, Vector3 hitFlashColor);
 void SkiShadersBindExtraTextures(RenderTexture2D shadowMap, Texture2D toonRamp);
 void SkiShadersUnbindExtraTextures(void);
 

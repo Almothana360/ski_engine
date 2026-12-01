@@ -957,6 +957,28 @@ static int LuaEnvSetShadowBounds(lua_State *L) {
     return 0;
 }
 
+static int LuaEnvClearPointLights(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (ctx && ctx->env) SkiEnvClearPointLights(ctx->env);
+    return 0;
+}
+
+// engine.env.add_point_light(x, y, z, color, radius, intensity) -> bool
+static int LuaEnvAddPointLight(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->env) return luaL_error(L, "engine.env unavailable");
+    Vector3 pos = {
+        (float)luaL_checknumber(L, 1),
+        (float)luaL_checknumber(L, 2),
+        (float)luaL_checknumber(L, 3)
+    };
+    Vector3 col     = ReadRgb01Value(L, 4, (Vector3){ 1.0f, 0.9f, 0.5f });
+    float radius    = (float)luaL_optnumber(L, 5, 6.0);
+    float intensity = (float)luaL_optnumber(L, 6, 1.0);
+    lua_pushboolean(L, SkiEnvAddPointLight(ctx->env, pos, col, radius, intensity) ? 1 : 0);
+    return 1;
+}
+
 // =============================================================================
 // 3. engine.particles.*
 // =============================================================================
@@ -1402,6 +1424,8 @@ bool SkiLuaBindGameplay(SkiLuaVM *vm) {
         { "set_style",         LuaEnvSetStyle },
         { "set_toon_ramp",     LuaEnvSetToonRamp },
         { "set_shadow_bounds", LuaEnvSetShadowBounds },
+        { "clear_point_lights", LuaEnvClearPointLights },
+        { "add_point_light",    LuaEnvAddPointLight },
         { NULL, NULL }
     };
 
