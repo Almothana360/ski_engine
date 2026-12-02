@@ -110,6 +110,8 @@ static void ResetGameSubsystemsForReload(SkiEngineContext *ctx) {
 
     if (ctx->ui) {
         SkiUISetDefaultFont(ctx->ui, SKI_INVALID_ASSET);
+        SkiUIClearSkin(ctx->ui);
+        SkiUIClearCursor(ctx->ui);
         SkiUIResetFocus(ctx->ui);
     }
 

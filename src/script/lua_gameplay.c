@@ -1235,14 +1235,17 @@ static int LuaUIPanel(lua_State *L) {
     float thick  = ctx->ui->theme.border_thickness;
     float round  = ctx->ui->theme.corner_roundness;
 
+    Color tint = (Color){ 0, 0, 0, 0 };
+
     if (lua_gettop(L) >= 2 && lua_istable(L, 2)) {
         lua_getfield(L, 2, "bg");     bg     = ReadColorValue(L, -1, bg);     lua_pop(L, 1);
         lua_getfield(L, 2, "border"); border = ReadColorValue(L, -1, border); lua_pop(L, 1);
+        lua_getfield(L, 2, "tint");   tint   = ReadColorValue(L, -1, tint);   lua_pop(L, 1);
         thick = ReadOptFieldFloat(L, 2, "border_thickness", thick);
         round = ReadOptFieldFloat(L, 2, "roundness",        round);
     }
 
-    SkiUIPanel(ctx->ui, r, bg, border, thick, round);
+    SkiUIPanelSkinned(ctx->ui, ctx->assets, r, bg, border, thick, round, tint);
     return 0;
 }
 
@@ -1370,6 +1373,192 @@ static int LuaUICard(lua_State *L) {
     bool picked = SkiUICard(ctx->ui, ctx->assets, font, r, title, subtitle, body, accent, icon);
     lua_pushboolean(L, picked ? 1 : 0);
     return 1;
+}
+
+static SkiUISlice ReadSliceValue(lua_State *L, int idx, SkiUISlice def_val) {
+    if (lua_isnoneornil(L, idx)) return def_val;
+    int abs_idx = lua_absindex(L, idx);
+    if (lua_isnumber(L, abs_idx)) {
+        int s = (int)lua_tointeger(L, abs_idx);
+        return (SkiUISlice){ s, s, s, s };
+    }
+    if (!lua_istable(L, abs_idx)) return def_val;
+
+    SkiUISlice out = def_val;
+    lua_getfield(L, abs_idx, "left");
+    if (lua_isnumber(L, -1)) out.left = (int)lua_tointeger(L, -1);
+    else { lua_rawgeti(L, abs_idx, 1); if (lua_isnumber(L, -1)) out.left = (int)lua_tointeger(L, -1); lua_pop(L, 1); }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "top");
+    if (lua_isnumber(L, -1)) out.top = (int)lua_tointeger(L, -1);
+    else { lua_rawgeti(L, abs_idx, 2); if (lua_isnumber(L, -1)) out.top = (int)lua_tointeger(L, -1); lua_pop(L, 1); }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "right");
+    if (lua_isnumber(L, -1)) out.right = (int)lua_tointeger(L, -1);
+    else { lua_rawgeti(L, abs_idx, 3); if (lua_isnumber(L, -1)) out.right = (int)lua_tointeger(L, -1); lua_pop(L, 1); }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "bottom");
+    if (lua_isnumber(L, -1)) out.bottom = (int)lua_tointeger(L, -1);
+    else { lua_rawgeti(L, abs_idx, 4); if (lua_isnumber(L, -1)) out.bottom = (int)lua_tointeger(L, -1); lua_pop(L, 1); }
+    lua_pop(L, 1);
+
+    return out;
+}
+
+// engine.ui.set_skin(skin_tbl | nil)
+static int LuaUISetSkin(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->ui) return luaL_error(L, "engine.ui unavailable");
+
+    if (lua_gettop(L) < 1 || lua_isnil(L, 1)) {
+        SkiUIClearSkin(ctx->ui);
+        return 0;
+    }
+    luaL_checktype(L, 1, LUA_TTABLE);
+
+    SkiUISkin s = SkiUIDefaultSkin();
+    s.enabled = ReadOptFieldBool(L, 1, "enabled", true);
+
+    lua_getfield(L, 1, "panel_tex");         if (!lua_isnil(L, -1)) s.panel_tex         = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 1, "panel_slice");       s.panel_slice = ReadSliceValue(L, -1, s.panel_slice);             lua_pop(L, 1);
+    lua_getfield(L, 1, "panel_tint");        s.panel_tint  = ReadColorValue(L, -1, s.panel_tint);              lua_pop(L, 1);
+
+    lua_getfield(L, 1, "btn_normal_tex");    if (!lua_isnil(L, -1)) s.btn_normal_tex    = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 1, "btn_hover_tex");     if (!lua_isnil(L, -1)) s.btn_hover_tex     = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 1, "btn_pressed_tex");   if (!lua_isnil(L, -1)) s.btn_pressed_tex   = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 1, "btn_disabled_tex");  if (!lua_isnil(L, -1)) s.btn_disabled_tex  = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 1, "btn_slice");         s.btn_slice = ReadSliceValue(L, -1, s.btn_slice);                 lua_pop(L, 1);
+
+    lua_getfield(L, 1, "bar_bg_tex");        if (!lua_isnil(L, -1)) s.bar_bg_tex        = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 1, "bar_fill_tex");      if (!lua_isnil(L, -1)) s.bar_fill_tex      = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 1, "bar_slice");         s.bar_slice = ReadSliceValue(L, -1, s.bar_slice);                 lua_pop(L, 1);
+    s.bar_pad_x = ReadOptFieldFloat(L, 1, "bar_pad_x", s.bar_pad_x);
+    s.bar_pad_y = ReadOptFieldFloat(L, 1, "bar_pad_y", s.bar_pad_y);
+
+    lua_getfield(L, 1, "card_tex");          if (!lua_isnil(L, -1)) s.card_tex          = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 1, "card_hover_tex");    if (!lua_isnil(L, -1)) s.card_hover_tex    = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 1, "card_selected_tex"); if (!lua_isnil(L, -1)) s.card_selected_tex = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 1, "card_slice");        s.card_slice = ReadSliceValue(L, -1, s.card_slice);               lua_pop(L, 1);
+
+    lua_getfield(L, 1, "marquee_tex");       if (!lua_isnil(L, -1)) s.marquee_tex       = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 1, "marquee_slice");     s.marquee_slice  = ReadSliceValue(L, -1, s.marquee_slice);        lua_pop(L, 1);
+    lua_getfield(L, 1, "marquee_tint");      s.marquee_tint   = ReadColorValue(L, -1, s.marquee_tint);         lua_pop(L, 1);
+    lua_getfield(L, 1, "marquee_fill");      s.marquee_fill   = ReadColorValue(L, -1, s.marquee_fill);         lua_pop(L, 1);
+    lua_getfield(L, 1, "marquee_border");    s.marquee_border = ReadColorValue(L, -1, s.marquee_border);       lua_pop(L, 1);
+
+    SkiUISetSkin(ctx->ui, s);
+    return 0;
+}
+
+static int LuaUIClearSkin(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (ctx && ctx->ui) SkiUIClearSkin(ctx->ui);
+    return 0;
+}
+
+static int LuaUIHasSkin(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    lua_pushboolean(L, (ctx && ctx->ui && SkiUIHasSkin(ctx->ui)) ? 1 : 0);
+    return 1;
+}
+
+// engine.ui.set_cursor(tex_id | nil [, opts])
+static int LuaUISetCursor(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->ui) return luaL_error(L, "engine.ui unavailable");
+
+    if (lua_gettop(L) < 1 || lua_isnil(L, 1)) {
+        SkiUIClearCursor(ctx->ui);
+        return 0;
+    }
+
+    SkiAssetId tex = ReadAssetId(L, 1);
+    float hx = 0.0f, hy = 0.0f, w = 0.0f, h = 0.0f;
+    Color tint = WHITE;
+
+    if (lua_gettop(L) >= 2 && lua_istable(L, 2)) {
+        hx = ReadOptFieldFloat(L, 2, "hotspot_x", 0.0f);
+        hy = ReadOptFieldFloat(L, 2, "hotspot_y", 0.0f);
+        w  = ReadOptFieldFloat(L, 2, "width",     0.0f);
+        h  = ReadOptFieldFloat(L, 2, "height",    0.0f);
+        lua_getfield(L, 2, "tint"); tint = ReadColorValue(L, -1, tint); lua_pop(L, 1);
+    }
+
+    SkiUISetCursor(ctx->ui, tex, hx, hy, w, h, tint);
+    return 0;
+}
+
+static int LuaUIClearCursor(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (ctx && ctx->ui) SkiUIClearCursor(ctx->ui);
+    return 0;
+}
+
+// engine.ui.is_hovered(rect) -> bool
+static int LuaUIIsHovered(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->ui) return luaL_error(L, "engine.ui unavailable");
+    Rectangle r = ReadRectValue(L, 1);
+    lua_pushboolean(L, SkiUIIsRectHovered(ctx->ui, r) ? 1 : 0);
+    return 1;
+}
+
+// engine.ui.marquee(rect [, opts])
+static int LuaUIMarquee(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->ui) return luaL_error(L, "engine.ui unavailable");
+
+    Rectangle r = ReadRectValue(L, 1);
+    SkiAssetId tex = SKI_INVALID_ASSET;
+    Color tint   = (Color){ 0, 0, 0, 0 };
+    Color fill   = (Color){ 0, 0, 0, 0 };
+    Color border = (Color){ 0, 0, 0, 0 };
+
+    if (lua_gettop(L) >= 2 && lua_istable(L, 2)) {
+        lua_getfield(L, 2, "tex");    tex    = ReadAssetId(L, -1);          lua_pop(L, 1);
+        lua_getfield(L, 2, "tint");   tint   = ReadColorValue(L, -1, tint); lua_pop(L, 1);
+        lua_getfield(L, 2, "fill");   fill   = ReadColorValue(L, -1, fill); lua_pop(L, 1);
+        lua_getfield(L, 2, "border"); border = ReadColorValue(L, -1, border); lua_pop(L, 1);
+    }
+
+    SkiUIMarquee(ctx->ui, ctx->assets, r, tex, tint, fill, border);
+    return 0;
+}
+
+// engine.ui.unit_card(rect, opts) -> clicked, hovered
+static int LuaUIUnitCard(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->ui) return luaL_error(L, "engine.ui unavailable");
+
+    Rectangle r = ReadRectValue(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+
+    SkiUIUnitCardDesc desc = SkiUIDefaultUnitCardDesc();
+    SkiAssetId font = SKI_INVALID_ASSET;
+
+    lua_getfield(L, 2, "portrait");     if (!lua_isnil(L, -1)) desc.portrait_id  = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 2, "banner");       if (!lua_isnil(L, -1)) desc.banner_id    = ReadAssetId(L, -1); lua_pop(L, 1);
+    lua_getfield(L, 2, "font");         if (!lua_isnil(L, -1)) font              = ReadAssetId(L, -1); lua_pop(L, 1);
+    desc.label      = ReadOptFieldString(L, 2, "label",      NULL);
+    desc.count_text = ReadOptFieldString(L, 2, "count_text", NULL);
+    desc.hp_01      = ReadOptFieldFloat(L,  2, "hp",         desc.hp_01);
+    desc.morale_01  = ReadOptFieldFloat(L,  2, "morale",     desc.morale_01);
+    desc.selected   = ReadOptFieldBool(L,   2, "selected",   desc.selected);
+    desc.routing    = ReadOptFieldBool(L,   2, "routing",    desc.routing);
+    desc.enabled    = ReadOptFieldBool(L,   2, "enabled",    desc.enabled);
+
+    lua_getfield(L, 2, "hp_color");     desc.hp_color     = ReadColorValue(L, -1, desc.hp_color);     lua_pop(L, 1);
+    lua_getfield(L, 2, "morale_color"); desc.morale_color = ReadColorValue(L, -1, desc.morale_color); lua_pop(L, 1);
+    lua_getfield(L, 2, "accent");       desc.accent_color = ReadColorValue(L, -1, desc.accent_color); lua_pop(L, 1);
+
+    bool hovered = false;
+    bool clicked = SkiUIUnitCard(ctx->ui, ctx->assets, font, r, desc, &hovered);
+    lua_pushboolean(L, clicked ? 1 : 0);
+    lua_pushboolean(L, hovered ? 1 : 0);
+    return 2;
 }
 
 // =============================================================================
@@ -1748,6 +1937,14 @@ bool SkiLuaBindGameplay(SkiLuaVM *vm) {
         { "progress_bar",     LuaUIProgressBar },
         { "button",           LuaUIButton },
         { "card",             LuaUICard },
+        { "unit_card",        LuaUIUnitCard },
+        { "marquee",          LuaUIMarquee },
+        { "is_hovered",       LuaUIIsHovered },
+        { "set_skin",         LuaUISetSkin },
+        { "clear_skin",       LuaUIClearSkin },
+        { "has_skin",         LuaUIHasSkin },
+        { "set_cursor",       LuaUISetCursor },
+        { "clear_cursor",     LuaUIClearCursor },
         { NULL, NULL }
     };
 

@@ -961,6 +961,69 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
            step29_clear_ok ? "OK" : "FAIL");
 
     // -------------------------------------------------------------------------
+    // Step 30: Sprite UI Skin, 4-State Buttons, Unit Cards, Marquee & Cursors
+    // -------------------------------------------------------------------------
+    SkiUIBeginFrame(&ui, &input, 1.0f / 60.0f);
+    bool step30_lua_ok = SkiLuaDoString(&luaVM,
+        "assert(engine.ui.has_skin() == false)\n"
+        "engine.ui.set_skin({\n"
+        "    panel_slice = { 10, 12, 10, 12 },\n"
+        "    btn_slice = 8,\n"
+        "    bar_slice = { left = 6, top = 4, right = 6, bottom = 4 },\n"
+        "    bar_pad_x = 4, bar_pad_y = 3,\n"
+        "    card_slice = 14,\n"
+        "    marquee_slice = 5,\n"
+        "    marquee_fill = { 70, 220, 120, 45 },\n"
+        "    marquee_border = 'lime'\n"
+        "})\n"
+        "assert(engine.ui.has_skin() == true)\n"
+        "local rc = engine.ui.anchor_rect('center', 0, 0, 180, 46)\n"
+        "engine.ui.panel(rc, { tint = 'white' })\n"
+        "assert(engine.ui.button(rc, 'Charge', true) == false)\n"
+        "engine.ui.progress_bar(rc, 0.65, { fill_color = 'gold', text = '65%' })\n"
+        "local uclicked, uhovered = engine.ui.unit_card({ x = 420, y = 570, w = 88, h = 128 }, {\n"
+        "    label = '1', count_text = '24/24', hp = 0.85, morale = 0.92,\n"
+        "    selected = true, routing = false, accent = 'skyblue'\n"
+        "})\n"
+        "assert(uclicked == false and uhovered == false)\n"
+        "engine.ui.marquee({ x = 320, y = 260, w = -110, h = -75 })\n"
+        "assert(engine.ui.is_hovered({ x = 0, y = 0, w = 120, h = 80 }) == false)\n"
+        "engine.ui.set_cursor(nil)\n",
+        "step30_sprite_ui_test");
+    SkiUIEndFrame(&ui);
+
+    bool step30_skin_ok = ui.skin.enabled
+                       && (ui.skin.panel_slice.left == 10 && ui.skin.panel_slice.top == 12)
+                       && (ui.skin.btn_slice.left == 8 && ui.skin.btn_slice.bottom == 8)
+                       && (ui.skin.bar_slice.left == 6 && ui.skin.bar_slice.top == 4)
+                       && (fabsf(ui.skin.bar_pad_x - 4.0f) < 0.01f)
+                       && (ui.skin.card_slice.left == 14 && ui.skin.marquee_slice.left == 5);
+
+    SkiAssetId s30_fake_cur = { SkiHandlePack(0, 1) };
+    SkiUISetCursor(&ui, s30_fake_cur, 6.0f, 4.0f, 32.0f, 32.0f, WHITE);
+    SkiUIDrawCursor(&ui, &assets);
+    bool step30_cursor_ok = ui.cursor.active
+                         && !ui.os_cursor_hidden
+                         && (fabsf(ui.cursor.hotspot_x - 6.0f) < 0.01f)
+                         && (fabsf(ui.cursor.width - 32.0f) < 0.01f);
+    SkiUIClearCursor(&ui);
+    step30_cursor_ok = step30_cursor_ok && !ui.cursor.active;
+
+    bool step30_clear_ok = SkiLuaDoString(&luaVM,
+        "engine.ui.clear_skin()\n"
+        "engine.ui.clear_cursor()\n"
+        "assert(engine.ui.has_skin() == false)\n",
+        "step30_clear");
+
+    bool step30_ok = step30_lua_ok && step30_skin_ok && step30_cursor_ok && step30_clear_ok && !SkiLuaHasError(&luaVM);
+    all_ok &= step30_ok;
+    printf("[Ski] Step 30 headless sprite UI:     lua=%s, skin=%s, cursor=%s, clear=%s\n",
+           step30_lua_ok ? "OK" : "FAIL",
+           step30_skin_ok ? "OK" : "FAIL",
+           step30_cursor_ok ? "OK" : "FAIL",
+           step30_clear_ok ? "OK" : "FAIL");
+
+    // -------------------------------------------------------------------------
     // Clean Reverse-Order Teardown
     // -------------------------------------------------------------------------
     SkiLuaShutdown(&luaVM);
@@ -1269,6 +1332,7 @@ int main(int argc, char **argv) {
                 SkiUIBeginFrame(&ui, &input, dt);
                 SkiSceneDrawUI(&scenes);
                 SkiUIEndFrame(&ui);
+                SkiUIDrawCursor(&ui, &assets);
             }
 
             if (luaErr) {
@@ -1322,6 +1386,7 @@ int main(int argc, char **argv) {
     SkiTerrainUnload(&terrain);
     SkiAssetsUnloadAll(&assets);
     SkiShadersUnload(&shaders);
+    SkiUIClearCursor(&ui);
     CloseWindow();
     SkiAudioShutdown(&audio);
 

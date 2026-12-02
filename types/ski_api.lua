@@ -305,6 +305,61 @@
 ---@field icon? SkiAssetId
 ---@field font? SkiAssetId
 
+---@alias SkiUISliceInput integer | { [1]: integer, [2]: integer, [3]: integer, [4]: integer } | { left?: integer, top?: integer, right?: integer, bottom?: integer }
+
+---@class SkiUISkinOpts
+---@field enabled? boolean
+---@field panel_tex? SkiAssetId
+---@field panel_slice? SkiUISliceInput
+---@field panel_tint? SkiColor
+---@field btn_normal_tex? SkiAssetId
+---@field btn_hover_tex? SkiAssetId
+---@field btn_pressed_tex? SkiAssetId
+---@field btn_disabled_tex? SkiAssetId
+---@field btn_slice? SkiUISliceInput
+---@field bar_bg_tex? SkiAssetId
+---@field bar_fill_tex? SkiAssetId
+---@field bar_slice? SkiUISliceInput
+---@field bar_pad_x? number
+---@field bar_pad_y? number
+---@field card_tex? SkiAssetId
+---@field card_hover_tex? SkiAssetId
+---@field card_selected_tex? SkiAssetId
+---@field card_slice? SkiUISliceInput
+---@field marquee_tex? SkiAssetId
+---@field marquee_slice? SkiUISliceInput
+---@field marquee_tint? SkiColor
+---@field marquee_fill? SkiColor
+---@field marquee_border? SkiColor
+
+---@class SkiUICursorOpts
+---@field hotspot_x? number Virtual X hotspot offset (default 0)
+---@field hotspot_y? number Virtual Y hotspot offset (default 0)
+---@field width? number     Virtual cursor width (0 = native texture width)
+---@field height? number    Virtual cursor height (0 = native texture height)
+---@field tint? SkiColor
+
+---@class SkiUIMarqueeOpts
+---@field tex? SkiAssetId
+---@field tint? SkiColor
+---@field fill? SkiColor
+---@field border? SkiColor
+
+---@class SkiUIUnitCardOpts
+---@field portrait? SkiAssetId
+---@field banner? SkiAssetId
+---@field label? string       Short top-right badge (e.g. hotkey "1")
+---@field count_text? string  Headcount label (e.g. "24/24")
+---@field hp? number          0.0 - 1.0 health bar ratio
+---@field morale? number      0.0 - 1.0 morale bar ratio (<0 hides morale bar)
+---@field hp_color? SkiColor
+---@field morale_color? SkiColor
+---@field accent? SkiColor
+---@field selected? boolean   Elevates card & uses selected frame
+---@field routing? boolean    Pulsing warning tint when wavering/routing
+---@field enabled? boolean    Default true
+---@field font? SkiAssetId
+
 ---@class SkiTacticalRingOpts
 ---@field thickness? number   Ring band width in world units (default 0.18)
 ---@field color? SkiColor     Perimeter stroke color
@@ -1436,6 +1491,40 @@ function engine.ui.button(rect, label, opts_or_enabled) end
 ---@param opts SkiUICardOpts
 ---@return boolean picked
 function engine.ui.card(rect, opts) end
+
+---Renders an elevating Total War-style sprite unit card with HP/morale bars.
+---@param rect SkiRectInput
+---@param opts SkiUIUnitCardOpts
+---@return boolean clicked, boolean hovered
+function engine.ui.unit_card(rect, opts) end
+
+---Renders a 9-slice sprite (or fallback vector) drag-selection marquee box.
+---@param rect SkiRectInput
+---@param opts? SkiUIMarqueeOpts
+function engine.ui.marquee(rect, opts) end
+
+---Returns true if the mouse cursor is currently inside `rect` (virtual UI coords).
+---@param rect SkiRectInput
+---@return boolean
+function engine.ui.is_hovered(rect) end
+
+---Configures the active 9-slice sprite skin (pass nil to revert to vector fallback).
+---@param skin SkiUISkinOpts | nil
+function engine.ui.set_skin(skin) end
+
+---Clears the active sprite skin and reverts to vector fallback.
+function engine.ui.clear_skin() end
+
+---@return boolean
+function engine.ui.has_skin() end
+
+---Sets a custom sprite cursor and hides the OS cursor (pass nil to restore OS cursor).
+---@param tex_id SkiAssetId | nil
+---@param opts? SkiUICursorOpts
+function engine.ui.set_cursor(tex_id, opts) end
+
+---Clears the custom sprite cursor and restores the OS cursor.
+function engine.ui.clear_cursor() end
 
 -- =============================================================================
 -- engine.tactical
