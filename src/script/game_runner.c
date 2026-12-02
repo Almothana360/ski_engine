@@ -83,6 +83,10 @@ static void ResetGameSubsystemsForReload(SkiEngineContext *ctx) {
         SkiTerrainUnload(ctx->terrain);
     }
 
+    if (ctx->tactical) {
+        SkiTacticalClear(ctx->tactical);
+    }
+
     if (ctx->particles) {
         SkiParticlesClear(ctx->particles);
         SkiParticlesSetSpeedLines(ctx->particles, false);

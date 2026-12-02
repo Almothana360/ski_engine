@@ -16,6 +16,7 @@
 #include "render/particles.h"
 #include "render/assets.h"
 #include "render/terrain.h"
+#include "render/tactical.h"
 #include "render/camera_ctrl.h"
 #include "ui/ui.h"
 #include "world/entity.h"
@@ -45,6 +46,7 @@ typedef struct SkiEngineContext {
     SkiParticleSystem *particles;
     SkiAssetCache *assets;
     SkiTerrain *terrain;
+    SkiTacticalOverlay *tactical;
     SkiCameraCtrl *camera;
     SkiUI *ui;
     SkiEntityPool *entities;

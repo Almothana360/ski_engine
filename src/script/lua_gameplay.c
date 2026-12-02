@@ -1373,6 +1373,292 @@ static int LuaUICard(lua_State *L) {
 }
 
 // =============================================================================
+// 5. engine.tactical.*
+// =============================================================================
+static int ReadOptFieldInt(lua_State *L, int tbl_idx, const char *field, int def_val) {
+    int out = def_val;
+    lua_getfield(L, tbl_idx, field);
+    if (lua_isnumber(L, -1)) out = (int)lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    return out;
+}
+
+static int LuaTacticalClear(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (ctx && ctx->tactical) SkiTacticalClear(ctx->tactical);
+    return 0;
+}
+
+static int LuaTacticalCount(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    lua_pushinteger(L, (ctx && ctx->tactical) ? SkiTacticalCount(ctx->tactical) : 0);
+    return 1;
+}
+
+static int LuaTacticalSetHeightOffset(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->tactical) return luaL_error(L, "engine.tactical unavailable");
+    SkiTacticalSetHeightOffset(ctx->tactical, (float)luaL_checknumber(L, 1));
+    return 0;
+}
+
+static int LuaTacticalGetHeightOffset(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    lua_pushnumber(L, (lua_Number)SkiTacticalGetHeightOffset(ctx ? ctx->tactical : NULL));
+    return 1;
+}
+
+// engine.tactical.ring(x, z, radius [, opts]) -> bool
+static int LuaTacticalRing(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->tactical) return luaL_error(L, "engine.tactical unavailable");
+
+    float x = (float)luaL_checknumber(L, 1);
+    float z = (float)luaL_checknumber(L, 2);
+    float r = (float)luaL_checknumber(L, 3);
+
+    float thickness = 0.18f;
+    Color col       = (Color){ 90, 235, 130, 215 };
+    Color fill_col  = BLANK;
+    int segments    = 0;
+    bool dashed     = false;
+    float y_offset  = -1.0f;
+
+    if (lua_gettop(L) >= 4 && lua_istable(L, 4)) {
+        thickness = ReadOptFieldFloat(L, 4, "thickness", thickness);
+        segments  = ReadOptFieldInt(L,   4, "segments",  segments);
+        dashed    = ReadOptFieldBool(L,  4, "dashed",    dashed);
+        y_offset  = ReadOptFieldFloat(L, 4, "y_offset",  y_offset);
+        lua_getfield(L, 4, "color");      col      = ReadColorValue(L, -1, col);      lua_pop(L, 1);
+        lua_getfield(L, 4, "fill_color"); fill_col = ReadColorValue(L, -1, fill_col); lua_pop(L, 1);
+    } else if (lua_gettop(L) >= 4 && !lua_isnil(L, 4)) {
+        col = ReadColorValue(L, 4, col);
+    }
+
+    lua_pushboolean(L, SkiTacticalAddRing(ctx->tactical, x, z, r, thickness, col, fill_col,
+                                          segments, dashed, y_offset) ? 1 : 0);
+    return 1;
+}
+
+// engine.tactical.dot(x, z, radius [, opts]) -> bool
+static int LuaTacticalDot(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->tactical) return luaL_error(L, "engine.tactical unavailable");
+
+    float x = (float)luaL_checknumber(L, 1);
+    float z = (float)luaL_checknumber(L, 2);
+    float r = (float)luaL_checknumber(L, 3);
+
+    Color col        = (Color){ 120, 240, 150, 205 };
+    Color border_col = BLANK;
+    int segments     = 12;
+    float y_offset   = -1.0f;
+
+    if (lua_gettop(L) >= 4 && lua_istable(L, 4)) {
+        segments = ReadOptFieldInt(L,   4, "segments", segments);
+        y_offset = ReadOptFieldFloat(L, 4, "y_offset", y_offset);
+        lua_getfield(L, 4, "color");        col        = ReadColorValue(L, -1, col);        lua_pop(L, 1);
+        lua_getfield(L, 4, "border_color"); border_col = ReadColorValue(L, -1, border_col); lua_pop(L, 1);
+    } else if (lua_gettop(L) >= 4 && !lua_isnil(L, 4)) {
+        col = ReadColorValue(L, 4, col);
+    }
+
+    lua_pushboolean(L, SkiTacticalAddDot(ctx->tactical, x, z, r, col, border_col,
+                                         segments, y_offset) ? 1 : 0);
+    return 1;
+}
+
+// engine.tactical.line(x1, z1, x2, z2 [, opts]) -> bool
+static int LuaTacticalLine(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->tactical) return luaL_error(L, "engine.tactical unavailable");
+
+    float x1 = (float)luaL_checknumber(L, 1);
+    float z1 = (float)luaL_checknumber(L, 2);
+    float x2 = (float)luaL_checknumber(L, 3);
+    float z2 = (float)luaL_checknumber(L, 4);
+
+    float width     = 0.16f;
+    Color col       = (Color){ 235, 240, 250, 210 };
+    bool dashed     = false;
+    float dash_len  = 1.2f;
+    float y_offset  = -1.0f;
+
+    if (lua_gettop(L) >= 5 && lua_istable(L, 5)) {
+        width    = ReadOptFieldFloat(L, 5, "width",       width);
+        dashed   = ReadOptFieldBool(L,  5, "dashed",      dashed);
+        dash_len = ReadOptFieldFloat(L, 5, "dash_length", dash_len);
+        y_offset = ReadOptFieldFloat(L, 5, "y_offset",    y_offset);
+        lua_getfield(L, 5, "color"); col = ReadColorValue(L, -1, col); lua_pop(L, 1);
+    } else if (lua_gettop(L) >= 5 && !lua_isnil(L, 5)) {
+        col = ReadColorValue(L, 5, col);
+    }
+
+    lua_pushboolean(L, SkiTacticalAddLine(ctx->tactical, x1, z1, x2, z2, width, col,
+                                          dashed, dash_len, y_offset) ? 1 : 0);
+    return 1;
+}
+
+// engine.tactical.arrow(x1, z1, x2, z2 [, opts]) -> bool
+static int LuaTacticalArrow(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->tactical) return luaL_error(L, "engine.tactical unavailable");
+
+    float x1 = (float)luaL_checknumber(L, 1);
+    float z1 = (float)luaL_checknumber(L, 2);
+    float x2 = (float)luaL_checknumber(L, 3);
+    float z2 = (float)luaL_checknumber(L, 4);
+
+    float width      = 0.28f;
+    float head_width = 0.0f;
+    float head_len   = 0.0f;
+    Color col        = (Color){ 95, 230, 130, 220 };
+    bool dashed      = false;
+    float dash_len   = 1.2f;
+    float y_offset   = -1.0f;
+
+    if (lua_gettop(L) >= 5 && lua_istable(L, 5)) {
+        width      = ReadOptFieldFloat(L, 5, "width",       width);
+        head_width = ReadOptFieldFloat(L, 5, "head_width",  head_width);
+        head_len   = ReadOptFieldFloat(L, 5, "head_length", head_len);
+        dashed     = ReadOptFieldBool(L,  5, "dashed",      dashed);
+        dash_len   = ReadOptFieldFloat(L, 5, "dash_length", dash_len);
+        y_offset   = ReadOptFieldFloat(L, 5, "y_offset",    y_offset);
+        lua_getfield(L, 5, "color"); col = ReadColorValue(L, -1, col); lua_pop(L, 1);
+    } else if (lua_gettop(L) >= 5 && !lua_isnil(L, 5)) {
+        col = ReadColorValue(L, 5, col);
+    }
+
+    lua_pushboolean(L, SkiTacticalAddArrow(ctx->tactical, x1, z1, x2, z2,
+                                           width, head_width, head_len,
+                                           col, dashed, dash_len, y_offset) ? 1 : 0);
+    return 1;
+}
+
+// engine.tactical.arc(x, z, inner_radius, outer_radius, yaw_deg, sweep_deg [, opts]) -> bool
+static int LuaTacticalArc(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->tactical) return luaL_error(L, "engine.tactical unavailable");
+
+    float x        = (float)luaL_checknumber(L, 1);
+    float z        = (float)luaL_checknumber(L, 2);
+    float r_in     = (float)luaL_checknumber(L, 3);
+    float r_out    = (float)luaL_checknumber(L, 4);
+    float yaw_deg  = (float)luaL_checknumber(L, 5);
+    float sweep    = (float)luaL_checknumber(L, 6);
+
+    float thickness = 0.16f;
+    Color col       = (Color){ 255, 215, 90, 210 };
+    Color fill_col  = (Color){ 255, 215, 90, 55 };
+    int segments    = 0;
+    float y_offset  = -1.0f;
+
+    if (lua_gettop(L) >= 7 && lua_istable(L, 7)) {
+        thickness = ReadOptFieldFloat(L, 7, "thickness", thickness);
+        segments  = ReadOptFieldInt(L,   7, "segments",  segments);
+        y_offset  = ReadOptFieldFloat(L, 7, "y_offset",  y_offset);
+        lua_getfield(L, 7, "color");      col      = ReadColorValue(L, -1, col);      lua_pop(L, 1);
+        lua_getfield(L, 7, "fill_color"); fill_col = ReadColorValue(L, -1, fill_col); lua_pop(L, 1);
+    } else if (lua_gettop(L) >= 7 && !lua_isnil(L, 7)) {
+        col = ReadColorValue(L, 7, col);
+    }
+
+    lua_pushboolean(L, SkiTacticalAddArc(ctx->tactical, x, z, r_in, r_out,
+                                         yaw_deg, sweep, thickness,
+                                         col, fill_col, segments, y_offset) ? 1 : 0);
+    return 1;
+}
+
+static bool ReadXZPoint(lua_State *L, int idx, float *out_x, float *out_z) {
+    int abs_idx = lua_absindex(L, idx);
+    if (!lua_istable(L, abs_idx)) return false;
+
+    bool got_x = false, got_z = false;
+    lua_getfield(L, abs_idx, "x");
+    if (lua_isnumber(L, -1)) { *out_x = (float)lua_tonumber(L, -1); got_x = true; }
+    else {
+        lua_rawgeti(L, abs_idx, 1);
+        if (lua_isnumber(L, -1)) { *out_x = (float)lua_tonumber(L, -1); got_x = true; }
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "z");
+    if (lua_isnumber(L, -1)) { *out_z = (float)lua_tonumber(L, -1); got_z = true; }
+    else {
+        lua_rawgeti(L, abs_idx, 2);
+        if (lua_isnumber(L, -1)) { *out_z = (float)lua_tonumber(L, -1); got_z = true; }
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+
+    return got_x && got_z;
+}
+
+// engine.tactical.polyline(points [, opts]) -> bool
+static int LuaTacticalPolyline(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->tactical) return luaL_error(L, "engine.tactical unavailable");
+    luaL_checktype(L, 1, LUA_TTABLE);
+
+    lua_Integer n = (lua_Integer)lua_rawlen(L, 1);
+    if (n < 2) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+
+    float width      = 0.20f;
+    float head_width = 0.0f;
+    float head_len   = 0.0f;
+    Color col        = (Color){ 95, 230, 130, 215 };
+    bool dashed      = false;
+    bool arrow_end   = false;
+    float dash_len   = 1.2f;
+    float y_offset   = -1.0f;
+
+    if (lua_gettop(L) >= 2 && lua_istable(L, 2)) {
+        width      = ReadOptFieldFloat(L, 2, "width",       width);
+        head_width = ReadOptFieldFloat(L, 2, "head_width",  head_width);
+        head_len   = ReadOptFieldFloat(L, 2, "head_length", head_len);
+        dashed     = ReadOptFieldBool(L,  2, "dashed",      dashed);
+        arrow_end  = ReadOptFieldBool(L,  2, "arrow_end",   arrow_end);
+        dash_len   = ReadOptFieldFloat(L, 2, "dash_length", dash_len);
+        y_offset   = ReadOptFieldFloat(L, 2, "y_offset",    y_offset);
+        lua_getfield(L, 2, "color"); col = ReadColorValue(L, -1, col); lua_pop(L, 1);
+    }
+
+    bool all_added = true;
+    float px = 0.0f, pz = 0.0f;
+    lua_rawgeti(L, 1, 1);
+    bool prev_ok = ReadXZPoint(L, -1, &px, &pz);
+    lua_pop(L, 1);
+    if (!prev_ok) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+
+    for (lua_Integer i = 2; i <= n; i++) {
+        float nx = 0.0f, nz = 0.0f;
+        lua_rawgeti(L, 1, i);
+        bool cur_ok = ReadXZPoint(L, -1, &nx, &nz);
+        lua_pop(L, 1);
+        if (!cur_ok) { all_added = false; break; }
+
+        bool ok = (arrow_end && i == n)
+            ? SkiTacticalAddArrow(ctx->tactical, px, pz, nx, nz, width, head_width, head_len,
+                                  col, dashed, dash_len, y_offset)
+            : SkiTacticalAddLine(ctx->tactical, px, pz, nx, nz, width, col,
+                                 dashed, dash_len, y_offset);
+        if (!ok) { all_added = false; break; }
+        px = nx;
+        pz = nz;
+    }
+
+    lua_pushboolean(L, all_added ? 1 : 0);
+    return 1;
+}
+
+// =============================================================================
 // Public Registration
 // =============================================================================
 bool SkiLuaBindGameplay(SkiLuaVM *vm) {
@@ -1465,8 +1751,23 @@ bool SkiLuaBindGameplay(SkiLuaVM *vm) {
         { NULL, NULL }
     };
 
+    static const luaL_Reg kTacticalFuncs[] = {
+        { "clear",             LuaTacticalClear },
+        { "count",             LuaTacticalCount },
+        { "set_height_offset", LuaTacticalSetHeightOffset },
+        { "get_height_offset", LuaTacticalGetHeightOffset },
+        { "ring",              LuaTacticalRing },
+        { "dot",               LuaTacticalDot },
+        { "line",              LuaTacticalLine },
+        { "arrow",             LuaTacticalArrow },
+        { "arc",               LuaTacticalArc },
+        { "polyline",          LuaTacticalPolyline },
+        { NULL, NULL }
+    };
+
     return SkiLuaRegisterModule(vm, "physics",   kPhysicsFuncs)
         && SkiLuaRegisterModule(vm, "env",       kEnvFuncs)
         && SkiLuaRegisterModule(vm, "particles", kParticlesFuncs)
-        && SkiLuaRegisterModule(vm, "ui",        kUIFuncs);
+        && SkiLuaRegisterModule(vm, "ui",        kUIFuncs)
+        && SkiLuaRegisterModule(vm, "tactical",  kTacticalFuncs);
 }

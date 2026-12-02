@@ -13,6 +13,7 @@
 #include "render/particles.h"
 #include "render/assets.h"
 #include "render/terrain.h"
+#include "render/tactical.h"
 #include "render/camera_ctrl.h"
 #include "ui/ui.h"
 #include "world/entity.h"
@@ -40,6 +41,7 @@ static int RunHeadlessGame(SkiConfig *cfg, const SkiPaths *paths) {
 
     SkiAssetCache assets       = SkiAssetsInit(paths, NULL, (Shader){ 0 }, true);
     SkiTerrain terrain         = SkiTerrainInit(paths, NULL, (Shader){ 0 }, true);
+    SkiTacticalOverlay tactical = SkiTacticalInit(true);
     SkiEntityPool entities     = SkiEntitiesInit(true);
     SkiPhysicsWorld *physics   = SkiPhysicsCreate(SkiPhysicsDefaultConfig());
     SkiEntitiesSetDestroyCallback(&entities, SkiPhysicsOnEntityDestroyed, physics);
@@ -74,6 +76,7 @@ static int RunHeadlessGame(SkiConfig *cfg, const SkiPaths *paths) {
         .particles = &particles,
         .assets    = &assets,
         .terrain   = &terrain,
+        .tactical  = &tactical,
         .camera    = &camera,
         .ui        = &ui,
         .entities  = &entities,
@@ -137,6 +140,7 @@ static int RunHeadlessGame(SkiConfig *cfg, const SkiPaths *paths) {
     SkiEntitiesShutdown(&entities);
     SkiPhysicsDestroy(physics);
     SkiAudioShutdown(&audio);
+    SkiTacticalShutdown(&tactical);
     SkiTerrainUnload(&terrain);
     SkiAssetsUnloadAll(&assets);
 
@@ -448,6 +452,7 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
     // -------------------------------------------------------------------------
     SkiEnv env = SkiEnvInit(NULL, (Shader){ 0 }, true);
     SkiParticleSystem particles = SkiParticlesInit(NULL, (Shader){ 0 }, true);
+    SkiTacticalOverlay tactical = SkiTacticalInit(true);
 
     SkiEngineContext headlessCtx = {
         .headless  = true,
@@ -460,6 +465,7 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
         .particles = &particles,
         .assets    = &assets,
         .terrain   = &terrain,
+        .tactical  = &tactical,
         .camera    = &camCtrl,
         .ui        = &ui,
         .entities  = &entities,
@@ -914,6 +920,47 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
            step28_sway_anim_ok ? "OK" : "FAIL");
 
     // -------------------------------------------------------------------------
+    // Step 29: 3D Terrain-Hugging Tactical Overlay (engine.tactical.*)
+    // -------------------------------------------------------------------------
+    bool step29_lua_ok = SkiLuaDoString(&luaVM,
+        "assert(type(engine.tactical) == 'table')\n"
+        "engine.tactical.clear()\n"
+        "assert(engine.tactical.count() == 0)\n"
+        "engine.tactical.set_height_offset(0.12)\n"
+        "assert(math.abs(engine.tactical.get_height_offset() - 0.12) < 0.001)\n"
+        "assert(engine.tactical.ring(0, 0, 4.5, { thickness = 0.25, color = 'lime', fill_color = { 80, 220, 110, 45 }, dashed = true }))\n"
+        "assert(engine.tactical.dot(2.0, -3.0, 0.35, { color = 'gold', border_color = 'white' }))\n"
+        "assert(engine.tactical.line(-5, -5, 5, 5, { width = 0.2, color = 'skyblue', dashed = true }))\n"
+        "assert(engine.tactical.arrow(0, 0, 12, -8, { width = 0.32, color = 'red' }))\n"
+        "assert(engine.tactical.arc(0, 0, 4.0, 28.0, 45.0, 70.0, { color = 'yellow', fill_color = { 255, 220, 90, 50 } }))\n"
+        "assert(engine.tactical.polyline({ {0, 0}, {4, 3}, {9, 6} }, { width = 0.22, arrow_end = true }))\n"
+        "assert(engine.tactical.count() == 7)\n",
+        "step29_tactical_test");
+
+    bool step29_types_ok = (tactical.count == 7)
+                        && (tactical.cmds[0].type == SKI_TAC_RING)
+                        && (tactical.cmds[1].type == SKI_TAC_DOT)
+                        && (tactical.cmds[2].type == SKI_TAC_LINE)
+                        && (tactical.cmds[3].type == SKI_TAC_ARROW)
+                        && (tactical.cmds[4].type == SKI_TAC_ARC)
+                        && (tactical.cmds[5].type == SKI_TAC_LINE)
+                        && (tactical.cmds[6].type == SKI_TAC_ARROW);
+
+    // Headless draw must be a clean no-op and preserve commands until clear()
+    SkiTacticalDraw(&tactical, &terrain);
+    bool step29_clear_ok = (tactical.count == 7)
+                        && SkiLuaDoString(&luaVM,
+                                          "engine.tactical.clear()\nassert(engine.tactical.count() == 0)\n",
+                                          "step29_clear");
+
+    bool step29_ok = step29_lua_ok && step29_types_ok && step29_clear_ok && !SkiLuaHasError(&luaVM);
+    all_ok &= step29_ok;
+    printf("[Ski] Step 29 headless tactical:      lua=%s, primitives=%s, clear=%s\n",
+           step29_lua_ok ? "OK" : "FAIL",
+           step29_types_ok ? "OK" : "FAIL",
+           step29_clear_ok ? "OK" : "FAIL");
+
+    // -------------------------------------------------------------------------
     // Clean Reverse-Order Teardown
     // -------------------------------------------------------------------------
     SkiLuaShutdown(&luaVM);
@@ -925,6 +972,7 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
     SkiEntitiesShutdown(&entities);
     SkiPhysicsDestroy(physics);
     SkiAudioShutdown(&audio);
+    SkiTacticalShutdown(&tactical);
     SkiTerrainUnload(&terrain);
     SkiAssetsUnloadAll(&assets);
 
@@ -996,6 +1044,7 @@ int main(int argc, char **argv) {
     // World, rendering, physics, and UI subsystems
     SkiAssetCache assets       = SkiAssetsInit(&paths, &shaders, defaultShader, false);
     SkiTerrain terrain         = SkiTerrainInit(&paths, &shaders, defaultShader, false);
+    SkiTacticalOverlay tactical = SkiTacticalInit(false);
     SkiEntityPool entities     = SkiEntitiesInit(false);
     SkiPhysicsWorld *physics   = SkiPhysicsCreate(SkiPhysicsDefaultConfig());
     SkiEntitiesSetDestroyCallback(&entities, SkiPhysicsOnEntityDestroyed, physics);
@@ -1031,6 +1080,7 @@ int main(int argc, char **argv) {
         .particles = &particles,
         .assets    = &assets,
         .terrain   = &terrain,
+        .tactical  = &tactical,
         .camera    = &camera,
         .ui        = &ui,
         .entities  = &entities,
@@ -1196,6 +1246,7 @@ int main(int argc, char **argv) {
 
                 if (gameMode) {
                     SkiTerrainDraw(&terrain, &shaders);
+                    SkiTacticalDraw(&tactical, &terrain);
                     SkiEntitiesDrawToonPass(&entities, &assets, &shaders);
                     SkiEntitiesDrawOutlinePass(&entities, &assets, &shaders, &env);
                 } else if (hasNoGame) {
@@ -1267,6 +1318,7 @@ int main(int argc, char **argv) {
     SkiEntitiesSetDestroyCallback(&entities, NULL, NULL);
     SkiEntitiesShutdown(&entities);
     SkiPhysicsDestroy(physics);
+    SkiTacticalShutdown(&tactical);
     SkiTerrainUnload(&terrain);
     SkiAssetsUnloadAll(&assets);
     SkiShadersUnload(&shaders);

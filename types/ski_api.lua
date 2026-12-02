@@ -305,6 +305,48 @@
 ---@field icon? SkiAssetId
 ---@field font? SkiAssetId
 
+---@class SkiTacticalRingOpts
+---@field thickness? number   Ring band width in world units (default 0.18)
+---@field color? SkiColor     Perimeter stroke color
+---@field fill_color? SkiColor Optional translucent interior fill color
+---@field segments? integer   Circle subdivision count (0 = auto)
+---@field dashed? boolean     Dashed perimeter ring (default false)
+---@field y_offset? number    Height lift above terrain (default global offset)
+
+---@class SkiTacticalDotOpts
+---@field color? SkiColor        Filled pip color
+---@field border_color? SkiColor Optional crisp outer rim color
+---@field segments? integer      Default 12
+---@field y_offset? number       Height lift above terrain
+
+---@class SkiTacticalLineOpts
+---@field width? number       Ribbon width in world units (default 0.16)
+---@field color? SkiColor
+---@field dashed? boolean     Default false
+---@field dash_length? number World units per dash (default 1.2)
+---@field y_offset? number
+
+---@class SkiTacticalArrowOpts
+---@field width? number       Shaft width in world units (default 0.28)
+---@field head_width? number  Arrowhead base width (default width * 2.6)
+---@field head_length? number Arrowhead length (default width * 3.2)
+---@field color? SkiColor
+---@field dashed? boolean     Default false
+---@field dash_length? number World units per dash (default 1.2)
+---@field y_offset? number
+
+---@class SkiTacticalArcOpts
+---@field thickness? number    Perimeter border width (default 0.16; 0 = fill only)
+---@field color? SkiColor      Border color
+---@field fill_color? SkiColor Translucent sector fill color
+---@field segments? integer    Arc subdivisions (0 = auto)
+---@field y_offset? number
+
+---@class SkiTacticalPolylineOpts : SkiTacticalArrowOpts
+---@field arrow_end? boolean Draw an arrowhead on the final segment (default false)
+
+---@alias SkiXZPoint { [1]: number, [2]: number } | { x: number, z: number }
+
 -- =============================================================================
 -- Root `engine` Table
 -- =============================================================================
@@ -1394,3 +1436,75 @@ function engine.ui.button(rect, label, opts_or_enabled) end
 ---@param opts SkiUICardOpts
 ---@return boolean picked
 function engine.ui.card(rect, opts) end
+
+-- =============================================================================
+-- engine.tactical
+-- =============================================================================
+
+---@class SkiEngineTactical
+engine.tactical = {}
+
+---Clears all queued 3D terrain-hugging tactical overlays.
+function engine.tactical.clear() end
+
+---Returns the number of queued tactical overlay primitives.
+---@return integer
+function engine.tactical.count() end
+
+---Sets the default vertical lift above terrain height (default 0.09).
+---@param y_offset number
+function engine.tactical.set_height_offset(y_offset) end
+
+---@return number
+function engine.tactical.get_height_offset() end
+
+---Draws a terrain-hugging selection/perimeter ring (with optional translucent fill).
+---@param x number
+---@param z number
+---@param radius number
+---@param opts? SkiTacticalRingOpts | SkiColor
+---@return boolean
+function engine.tactical.ring(x, z, radius, opts) end
+
+---Draws a terrain-hugging filled dot (e.g. RMB formation soldier ghost pip).
+---@param x number
+---@param z number
+---@param radius number
+---@param opts? SkiTacticalDotOpts | SkiColor
+---@return boolean
+function engine.tactical.dot(x, z, radius, opts) end
+
+---Draws a terrain-hugging line ribbon subdivided across hills.
+---@param x1 number
+---@param z1 number
+---@param x2 number
+---@param z2 number
+---@param opts? SkiTacticalLineOpts | SkiColor
+---@return boolean
+function engine.tactical.line(x1, z1, x2, z2, opts) end
+
+---Draws a terrain-hugging move/attack order arrow.
+---@param x1 number
+---@param z1 number
+---@param x2 number
+---@param z2 number
+---@param opts? SkiTacticalArrowOpts | SkiColor
+---@return boolean
+function engine.tactical.arrow(x1, z1, x2, z2, opts) end
+
+---Draws a terrain-hugging firing/facing arc (`yaw_deg`: 0 = +Z, 90 = +X).
+---@param x number
+---@param z number
+---@param inner_radius number
+---@param outer_radius number
+---@param yaw_deg number
+---@param sweep_deg number
+---@param opts? SkiTacticalArcOpts | SkiColor
+---@return boolean
+function engine.tactical.arc(x, z, inner_radius, outer_radius, yaw_deg, sweep_deg, opts) end
+
+---Draws a multi-segment terrain-hugging path (with optional arrowhead on final segment).
+---@param points SkiXZPoint[]
+---@param opts? SkiTacticalPolylineOpts
+---@return boolean
+function engine.tactical.polyline(points, opts) end
