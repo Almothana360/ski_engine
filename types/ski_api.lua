@@ -35,7 +35,7 @@
 ---@alias SkiScope "scene" | "persistent"
 ---@alias SkiPrimitiveShape "cube" | "box" | "sphere" | "cylinder" | "cone" | "torus" | "knot" | "plane"
 ---@alias SkiCharset "ascii" | "latin" | "latin_ext" | "arabic" | "all"
----@alias SkiCameraMode "topdown" | "top_down" | "orbital" | "orbit" | "free" | "fixed"
+---@alias SkiCameraMode "topdown" | "top_down" | "orbital" | "orbit" | "free" | "fixed" | "rts"
 ---@alias SkiPhysicsShape "box" | "cube" | "sphere" | "capsule" | "static_mesh" | "mesh"
 ---@alias SkiPhysicsMotion "static" | "kinematic" | "dynamic" | "trigger"
 ---@alias SkiPhysicsLayer "default" | "terrain" | "player" | "enemy" | "projectile" | "pickup" | "prop" | "trigger"
@@ -147,6 +147,7 @@
 
 ---@class SkiEntitySpawnDesc
 ---@field emissive? number
+---@field wind_sway? number
 ---@field model? SkiAssetId
 ---@field position? SkiVec3
 ---@field rotation? SkiVec3           Euler degrees (pitch, yaw, roll)
@@ -174,6 +175,45 @@
 ---@field zoom_max? number
 ---@field zoom_speed? number
 ---@field allow_wheel_zoom? boolean
+
+---@class SkiRtsCamParams
+---@field altitude? number
+---@field min_altitude? number
+---@field max_altitude? number
+---@field pitch_low_deg? number
+---@field pitch_high_deg? number
+---@field pitch_offset_deg? number
+---@field yaw_deg? number
+---@field pan_speed_min? number
+---@field pan_speed_max? number
+---@field fast_pan_mult? number
+---@field zoom_speed? number
+---@field rotate_speed_deg? number
+---@field mmb_yaw_sens? number
+---@field mmb_pitch_sens? number
+---@field edge_scroll_margin? number
+---@field damping? number
+---@field target_y_offset? number
+---@field min_x? number
+---@field max_x? number
+---@field min_z? number
+---@field max_z? number
+---@field clamp_to_bounds? boolean
+---@field clamp_to_terrain? boolean
+---@field allow_wasd? boolean
+---@field allow_qe_rotate? boolean
+---@field allow_edge_scroll? boolean
+---@field allow_mmb_orbit? boolean
+---@field allow_wheel_zoom? boolean
+
+---@class SkiRtsCamState
+---@field altitude number
+---@field pitch_deg number
+---@field yaw_deg number
+---@field pitch_offset_deg number
+---@field min_altitude number
+---@field max_altitude number
+---@field zoom_t number
 
 ---@class SkiOrbitalParams
 ---@field yaw_deg? number
@@ -686,6 +726,11 @@ function engine.entity.set_emissive(id, strength) end
 ---@return boolean
 function engine.entity.set_hit_flash(id, amount, color) end
 
+---@param id SkiEntityId
+---@param amount number 0.0 - 2.0 vertex wind sway amplitude (trees/banners)
+---@return boolean
+function engine.entity.set_wind_sway(id, amount) end
+
 ---@param desc_or_model? SkiEntitySpawnDesc | SkiAssetId
 ---@return SkiEntityId | nil
 function engine.entity.spawn(desc_or_model) end
@@ -793,10 +838,11 @@ function engine.entity.get_model(id) end
 
 ---@param id SkiEntityId
 ---@param anim_index integer
----@param loop? boolean Default true
----@param fps? number   Default 30.0
+---@param loop? boolean       Default true
+---@param fps? number         Default 30.0
+---@param start_frame? number Optional starting frame for desynchronized soldier animations
 ---@return boolean
-function engine.entity.play_anim(id, anim_index, loop, fps) end
+function engine.entity.play_anim(id, anim_index, loop, fps, start_frame) end
 
 ---@param id SkiEntityId
 ---@return boolean
@@ -912,6 +958,17 @@ function engine.camera.clear_follow() end
 
 ---@param params SkiTopDownParams
 function engine.camera.set_topdown(params) end
+
+---@param params SkiRtsCamParams
+function engine.camera.set_rts(params) end
+
+---@return SkiRtsCamState
+function engine.camera.get_rts() end
+
+---@param x number
+---@param z number
+---@param snap? boolean Default false
+function engine.camera.jump_to(x, z, snap) end
 
 ---@param params SkiOrbitalParams
 function engine.camera.set_orbital(params) end

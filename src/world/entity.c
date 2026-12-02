@@ -211,6 +211,7 @@ SkiEntityId SkiEntitiesSpawn(SkiEntityPool *pool, SkiEntitySpawnDesc desc) {
     e->emissive        = 0.0f;
     e->hit_flash       = 0.0f;
     e->hit_flash_color = (Vector3){ 1.0f, 1.0f, 1.0f };
+    e->wind_sway       = 0.0f;
     e->flags           = (desc.flags == 0u)
         ? (SKI_ENTITY_VISIBLE | SKI_ENTITY_CAST_SHADOW | SKI_ENTITY_OUTLINE)
         : desc.flags;
@@ -363,6 +364,13 @@ bool SkiEntitiesSetHitFlash(SkiEntityPool *pool, SkiEntityId id, float amount, V
     return true;
 }
 
+bool SkiEntitiesSetWindSway(SkiEntityPool *pool, SkiEntityId id, float amount) {
+    SkiEntity *e = SkiEntitiesGet(pool, id);
+    if (!e) return false;
+    e->wind_sway = Clamp(amount, 0.0f, 2.0f);
+    return true;
+}
+
 bool SkiEntitiesSetFlags(SkiEntityPool *pool, SkiEntityId id, uint32_t flags) {
     SkiEntity *e = SkiEntitiesGet(pool, id);
     if (!e) return false;
@@ -377,11 +385,15 @@ bool SkiEntitiesSetBody(SkiEntityPool *pool, SkiEntityId id, SkiBodyId body_id) 
     return true;
 }
 
-bool SkiEntitiesPlayAnimation(SkiEntityPool *pool, SkiEntityId id, int anim_index, bool loop, float fps) {
+bool SkiEntitiesPlayAnimationEx(SkiEntityPool *pool, SkiEntityId id, int anim_index,
+                                bool loop, float fps, float start_frame) {
     SkiEntity *e = SkiEntitiesGet(pool, id);
     if (!e || anim_index < 0) return false;
 
-    if (e->anim_index != anim_index) {
+    if (start_frame >= 0.0f) {
+        e->anim_index = anim_index;
+        e->anim_frame = start_frame;
+    } else if (e->anim_index != anim_index) {
         e->anim_index = anim_index;
         e->anim_frame = 0.0f;
     }
@@ -390,6 +402,10 @@ bool SkiEntitiesPlayAnimation(SkiEntityPool *pool, SkiEntityId id, int anim_inde
     if (loop) e->flags |= SKI_ENTITY_ANIM_LOOP;
     else      e->flags &= ~SKI_ENTITY_ANIM_LOOP;
     return true;
+}
+
+bool SkiEntitiesPlayAnimation(SkiEntityPool *pool, SkiEntityId id, int anim_index, bool loop, float fps) {
+    return SkiEntitiesPlayAnimationEx(pool, id, anim_index, loop, fps, -1.0f);
 }
 
 bool SkiEntitiesStopAnimation(SkiEntityPool *pool, SkiEntityId id) {
@@ -482,6 +498,7 @@ void SkiEntitiesDrawToonPass(const SkiEntityPool *pool, SkiAssetCache *assets,
     float lastRim   = -1.0f;
     float lastEmis  = -1.0f;
     float lastFlash = -1.0f;
+    float lastSway  = -1.0f;
     Vector3 lastFlashCol = { -1.0f, -1.0f, -1.0f };
 
     for (int i = 0; i <= pool->highest_used_slot; i++) {
@@ -516,6 +533,11 @@ void SkiEntitiesDrawToonPass(const SkiEntityPool *pool, SkiAssetCache *assets,
             lastFlashCol = e->hit_flash_color;
         }
 
+        if (fabsf(e->wind_sway - lastSway) > 1e-4f) {
+            SkiShadersSetWindSway(shaders, e->wind_sway);
+            lastSway = e->wind_sway;
+        }
+
         Vector3 drawPos, axis;
         float angleDeg;
         ComputeInterpolatedTransform(pool, e, &drawPos, &axis, &angleDeg);
@@ -524,6 +546,7 @@ void SkiEntitiesDrawToonPass(const SkiEntityPool *pool, SkiAssetCache *assets,
 
     // Reset per-entity FX so subsequent toon particle draws stay unaffected
     SkiShadersSetEntityFx(shaders, 0.0f, 0.0f, (Vector3){ 1.0f, 1.0f, 1.0f });
+    SkiShadersSetWindSway(shaders, 0.0f);
 }
 
 void SkiEntitiesDrawOutlinePass(const SkiEntityPool *pool, SkiAssetCache *assets,
@@ -532,6 +555,7 @@ void SkiEntitiesDrawOutlinePass(const SkiEntityPool *pool, SkiAssetCache *assets
     if (env && !env->outlines_enabled) return;
 
     bool batchStarted = false;
+    float lastOutSway = -1.0f;
 
     for (int i = 0; i <= pool->highest_used_slot; i++) {
         const SkiEntity *e = &pool->slots[i];
@@ -548,6 +572,11 @@ void SkiEntitiesDrawOutlinePass(const SkiEntityPool *pool, SkiAssetCache *assets
             rlDrawRenderBatchActive();
             rlSetCullFace(RL_CULL_FACE_FRONT);
             batchStarted = true;
+        }
+
+        if (fabsf(e->wind_sway - lastOutSway) > 1e-4f) {
+            SkiShadersSetWindSway(shaders, e->wind_sway);
+            lastOutSway = e->wind_sway;
         }
 
         Vector3 drawPos, axis;
@@ -573,5 +602,6 @@ void SkiEntitiesDrawOutlinePass(const SkiEntityPool *pool, SkiAssetCache *assets
     if (batchStarted) {
         rlDrawRenderBatchActive();
         rlSetCullFace(RL_CULL_FACE_BACK);
+        SkiShadersSetWindSway(shaders, 0.0f);
     }
 }

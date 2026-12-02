@@ -256,6 +256,7 @@ bool SkiShadersReload(SkiShaderBundle *b, const SkiPaths *paths, Shader defaultS
         .emissiveStrength    = GetShaderLocation(b->toon, "emissiveStrength"),
         .hitFlash            = GetShaderLocation(b->toon, "hitFlash"),
         .hitFlashColor       = GetShaderLocation(b->toon, "hitFlashColor"),
+        .windSway            = GetShaderLocation(b->toon, "windSway"),
         .pointLightCount     = GetShaderLocation(b->toon, "pointLightCount"),
         .pointLightPosRadius = plPosLoc,
         .pointLightColorInt  = plColLoc,
@@ -281,7 +282,9 @@ bool SkiShadersReload(SkiShaderBundle *b, const SkiPaths *paths, Shader defaultS
         .fogDensity   = GetShaderLocation(b->outline, "fogDensity"),
         .fogEnabled   = GetShaderLocation(b->outline, "fogEnabled"),
         .outlineWidth = GetShaderLocation(b->outline, "outlineWidth"),
-        .outlineColor = GetShaderLocation(b->outline, "outlineColor")
+        .outlineColor = GetShaderLocation(b->outline, "outlineColor"),
+        .time         = GetShaderLocation(b->outline, "time"),
+        .windSway     = GetShaderLocation(b->outline, "windSway")
     };
 
     // Upload daytime default uniforms (overridden dynamically by EnvState in Step 4)
@@ -311,6 +314,7 @@ bool SkiShadersReload(SkiShaderBundle *b, const SkiPaths *paths, Shader defaultS
         SetShaderValue(b->toon, b->toonLoc.pointLightCount, &zeroLights, SHADER_UNIFORM_INT);
     }
     SkiShadersSetEntityFx(b, 0.0f, 0.0f, (Vector3){ 1.0f, 1.0f, 1.0f });
+    SkiShadersSetWindSway(b, 0.0f);
 
     SetShaderValue(b->sky, b->skyLoc.horizonColor, horizonColor, SHADER_UNIFORM_VEC3);
     SetShaderValue(b->sky, b->skyLoc.midSkyColor, midSkyColor, SHADER_UNIFORM_VEC3);
@@ -356,6 +360,16 @@ void SkiShadersSetEntityFx(const SkiShaderBundle *b,
     }
     if (b->toonLoc.hitFlashColor >= 0) {
         SetShaderValue(b->toon, b->toonLoc.hitFlashColor, &hitFlashColor, SHADER_UNIFORM_VEC3);
+    }
+}
+
+void SkiShadersSetWindSway(const SkiShaderBundle *b, float windSway) {
+    if (!b || !b->loaded) return;
+    if (b->toonLoc.windSway >= 0) {
+        SetShaderValue(b->toon, b->toonLoc.windSway, &windSway, SHADER_UNIFORM_FLOAT);
+    }
+    if (b->outLoc.windSway >= 0) {
+        SetShaderValue(b->outline, b->outLoc.windSway, &windSway, SHADER_UNIFORM_FLOAT);
     }
 }
 

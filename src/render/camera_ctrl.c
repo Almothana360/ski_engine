@@ -59,6 +59,76 @@ static void ClampAboveTerrain(Camera3D *c, const SkiTerrain *terrain, float clea
     }
 }
 
+static void ClampRtsFocusToBounds(const SkiCameraCtrl *cam, const SkiTerrain *terrain,
+                                  float *x, float *z) {
+    if (!cam || !x || !z) return;
+    float minX = -1e6f, maxX = 1e6f;
+    float minZ = -1e6f, maxZ = 1e6f;
+
+    if (cam->rts.clamp_to_bounds) {
+        if (cam->rts.min_x > minX) minX = cam->rts.min_x;
+        if (cam->rts.max_x < maxX) maxX = cam->rts.max_x;
+        if (cam->rts.min_z > minZ) minZ = cam->rts.min_z;
+        if (cam->rts.max_z < maxZ) maxZ = cam->rts.max_z;
+    }
+
+    if (cam->rts.clamp_to_terrain && terrain && terrain->loaded) {
+        float halfX = fmaxf(0.0f, terrain->size.x * 0.5f - 2.0f);
+        float halfZ = fmaxf(0.0f, terrain->size.z * 0.5f - 2.0f);
+        if (-halfX > minX) minX = -halfX;
+        if ( halfX < maxX) maxX =  halfX;
+        if (-halfZ > minZ) minZ = -halfZ;
+        if ( halfZ < maxZ) maxZ =  halfZ;
+    }
+
+    if (minX > maxX) { float mid = 0.5f * (minX + maxX); minX = maxX = mid; }
+    if (minZ > maxZ) { float mid = 0.5f * (minZ + maxZ); minZ = maxZ = mid; }
+
+    *x = Clamp(*x, minX, maxX);
+    *z = Clamp(*z, minZ, maxZ);
+}
+
+static float ComputeRtsPitchForAltitude(const SkiRtsCamParams *rts, float altitude) {
+    float span  = fmaxf(0.01f, rts->max_altitude - rts->min_altitude);
+    float t     = Clamp((altitude - rts->min_altitude) / span, 0.0f, 1.0f);
+    float curve = powf(t, 0.72f);
+    float base  = Lerp(rts->pitch_low_deg, rts->pitch_high_deg, curve);
+    return Clamp(base + rts->pitch_offset_deg, 12.0f, 82.0f);
+}
+
+SkiRtsCamParams SkiCameraDefaultRtsParams(void) {
+    return (SkiRtsCamParams){
+        .altitude           = 28.0f,
+        .min_altitude       = 6.0f,
+        .max_altitude       = 72.0f,
+        .pitch_low_deg      = 22.0f,
+        .pitch_high_deg     = 68.0f,
+        .pitch_offset_deg   = 0.0f,
+        .yaw_deg            = 0.0f,
+        .pan_speed_min      = 14.0f,
+        .pan_speed_max      = 68.0f,
+        .fast_pan_mult      = 2.0f,
+        .zoom_speed         = 0.14f,
+        .rotate_speed_deg   = 75.0f,
+        .mmb_yaw_sens       = 0.28f,
+        .mmb_pitch_sens     = 0.20f,
+        .edge_scroll_margin = 14.0f,
+        .damping            = 10.0f,
+        .target_y_offset    = 1.0f,
+        .min_x              = -120.0f,
+        .max_x              = 120.0f,
+        .min_z              = -120.0f,
+        .max_z              = 120.0f,
+        .clamp_to_bounds    = true,
+        .clamp_to_terrain   = true,
+        .allow_wasd         = true,
+        .allow_qe_rotate    = true,
+        .allow_edge_scroll  = true,
+        .allow_mmb_orbit    = true,
+        .allow_wheel_zoom   = true
+    };
+}
+
 SkiTopDownParams SkiCameraDefaultTopDownParams(void) {
     return (SkiTopDownParams){
         .distance           = 18.0f,
@@ -90,6 +160,11 @@ void SkiCameraReset(SkiCameraCtrl *cam) {
     cam->headless = headless;
     cam->mode     = SKI_CAM_TOPDOWN;
     cam->topdown  = SkiCameraDefaultTopDownParams();
+    cam->rts      = SkiCameraDefaultRtsParams();
+    cam->rts_target_focus     = (Vector3){ 0.0f, 0.0f, 0.0f };
+    cam->rts_smooth_altitude  = cam->rts.altitude;
+    cam->rts_smooth_yaw_deg   = cam->rts.yaw_deg;
+    cam->rts_smooth_pitch_deg = ComputeRtsPitchForAltitude(&cam->rts, cam->rts.altitude);
 
     cam->follow_entity = SKI_INVALID_ENTITY;
     cam->anchor_pos    = (Vector3){ 0.0f, 0.0f, 0.0f };
@@ -133,6 +208,12 @@ void SkiCameraSetMode(SkiCameraCtrl *cam, SkiCameraMode mode) {
         SyncAnglesFromCurrentCamera(cam);
     } else if (mode == SKI_CAM_TOPDOWN) {
         cam->look_ahead_curr = (Vector3){ 0.0f, 0.0f, 0.0f };
+    } else if (mode == SKI_CAM_RTS) {
+        cam->rts_target_focus     = cam->anchor_pos;
+        cam->rts_smooth_altitude  = cam->rts.altitude;
+        cam->rts_smooth_yaw_deg   = cam->rts.yaw_deg;
+        cam->rts_smooth_pitch_deg = ComputeRtsPitchForAltitude(&cam->rts, cam->rts.altitude);
+        cam->snap_next_update     = true;
     }
 }
 
@@ -142,6 +223,7 @@ const char *SkiCameraGetModeName(SkiCameraMode mode) {
         case SKI_CAM_ORBITAL: return "orbital";
         case SKI_CAM_FREE:    return "free";
         case SKI_CAM_FIXED:   return "fixed";
+        case SKI_CAM_RTS:     return "rts";
         default:              return "unknown";
     }
 }
@@ -169,6 +251,41 @@ void SkiCameraSetTopDownParams(SkiCameraCtrl *cam, SkiTopDownParams params) {
     cam->topdown = params;
 }
 
+void SkiCameraSetRtsParams(SkiCameraCtrl *cam, SkiRtsCamParams params) {
+    if (!cam) return;
+    params.min_altitude     = fmaxf(2.0f, params.min_altitude);
+    params.max_altitude     = fmaxf(params.min_altitude, params.max_altitude);
+    params.altitude         = Clamp(params.altitude, params.min_altitude, params.max_altitude);
+    params.pitch_low_deg    = Clamp(params.pitch_low_deg, 12.0f, 82.0f);
+    params.pitch_high_deg   = Clamp(params.pitch_high_deg, 12.0f, 82.0f);
+    params.pitch_offset_deg = Clamp(params.pitch_offset_deg, -18.0f, 18.0f);
+    params.pan_speed_min    = fmaxf(1.0f, params.pan_speed_min);
+    params.pan_speed_max    = fmaxf(params.pan_speed_min, params.pan_speed_max);
+    params.fast_pan_mult    = fmaxf(1.0f, params.fast_pan_mult);
+    params.zoom_speed       = Clamp(params.zoom_speed, 0.01f, 0.50f);
+    params.rotate_speed_deg = fmaxf(0.0f, params.rotate_speed_deg);
+    params.damping          = fmaxf(0.0f, params.damping);
+    cam->rts = params;
+}
+
+void SkiCameraJumpTo(SkiCameraCtrl *cam, const SkiTerrain *terrain, float x, float z, bool snap) {
+    if (!cam) return;
+    ClampRtsFocusToBounds(cam, terrain, &x, &z);
+    float y = 0.0f;
+    if (terrain && terrain->loaded) {
+        y = SkiTerrainIsInside(terrain, x, z) ? SkiTerrainGetHeight(terrain, x, z) : terrain->base_y;
+    }
+    cam->rts_target_focus = (Vector3){ x, y, z };
+    cam->anchor_pos       = cam->rts_target_focus;
+    if (snap) {
+        cam->snap_next_update = true;
+    }
+}
+
+float SkiCameraGetRtsPitchDeg(const SkiCameraCtrl *cam) {
+    return cam ? cam->rts_smooth_pitch_deg : 45.0f;
+}
+
 void SkiCameraSetPosition(SkiCameraCtrl *cam, Vector3 pos) {
     if (!cam) return;
     cam->base_cam.position = pos;
@@ -178,9 +295,10 @@ void SkiCameraSetPosition(SkiCameraCtrl *cam, Vector3 pos) {
 
 void SkiCameraSetTarget(SkiCameraCtrl *cam, Vector3 target) {
     if (!cam) return;
-    cam->anchor_pos      = target;
-    cam->smooth_focus    = target;
-    cam->base_cam.target = target;
+    cam->anchor_pos       = target;
+    cam->rts_target_focus = target;
+    cam->smooth_focus     = target;
+    cam->base_cam.target  = target;
     SyncAnglesFromCurrentCamera(cam);
 }
 
@@ -204,6 +322,9 @@ void SkiCameraGetPlanarBasis(const SkiCameraCtrl *cam, Vector3 *out_right, Vecto
     if (cam) {
         if (cam->mode == SKI_CAM_TOPDOWN) {
             float yaw = cam->topdown.yaw_deg * DEG2RAD;
+            fwd = (Vector3){ -sinf(yaw), 0.0f, -cosf(yaw) };
+        } else if (cam->mode == SKI_CAM_RTS) {
+            float yaw = cam->rts_smooth_yaw_deg * DEG2RAD;
             fwd = (Vector3){ -sinf(yaw), 0.0f, -cosf(yaw) };
         } else {
             Vector3 look = Vector3Subtract(cam->base_cam.target, cam->base_cam.position);
@@ -379,6 +500,132 @@ static void UpdateFree(SkiCameraCtrl *cam, float dt,
     cam->base_cam.up     = (Vector3){ 0.0f, 1.0f, 0.0f };
 }
 
+static void UpdateRts(SkiCameraCtrl *cam, float dt,
+                      const SkiInput *input,
+                      const SkiTerrain *terrain) {
+    // 1. Proportional scroll-wheel altitude zoom (gently relaxes manual pitch tilt)
+    if (input && cam->rts.allow_wheel_zoom && fabsf(input->mouse_wheel) > 0.001f) {
+        float zoomMult = Clamp(1.0f - input->mouse_wheel * cam->rts.zoom_speed, 0.65f, 1.45f);
+        cam->rts.altitude = Clamp(cam->rts.altitude * zoomMult,
+                                  cam->rts.min_altitude, cam->rts.max_altitude);
+        cam->rts.pitch_offset_deg *= 0.88f;
+    }
+
+    // 2. Smooth MMB orbit/tilt & Q/E yaw rotation
+    bool mmbDown = false;
+    if (input && !cam->headless) {
+        mmbDown = IsMouseButtonDown(MOUSE_BUTTON_MIDDLE);
+        if (cam->rts.allow_mmb_orbit && mmbDown) {
+            cam->rts.yaw_deg -= input->mouse_delta.x * cam->rts.mmb_yaw_sens;
+            cam->rts.pitch_offset_deg = Clamp(
+                cam->rts.pitch_offset_deg + input->mouse_delta.y * cam->rts.mmb_pitch_sens,
+                -18.0f, 18.0f);
+        }
+        if (cam->rts.allow_qe_rotate) {
+            if (IsKeyDown(KEY_Q)) cam->rts.yaw_deg -= cam->rts.rotate_speed_deg * dt;
+            if (IsKeyDown(KEY_E)) cam->rts.yaw_deg += cam->rts.rotate_speed_deg * dt;
+        }
+    }
+
+    // 3. Altitude-scaled WASD / Arrow / Screen-Edge panning
+    float panX   = 0.0f;
+    float panFwd = 0.0f;
+    bool fastPan = false;
+
+    if (input && !cam->headless) {
+        if (cam->rts.allow_wasd) {
+            if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP))    panFwd += 1.0f;
+            if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN))  panFwd -= 1.0f;
+            if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) panX   += 1.0f;
+            if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT))  panX   -= 1.0f;
+        }
+        if (cam->rts.allow_edge_scroll && !mmbDown && cam->rts.edge_scroll_margin > 0.5f &&
+            IsWindowFocused() && IsCursorOnScreen()) {
+            float sw = (float)GetScreenWidth();
+            float sh = (float)GetScreenHeight();
+            float m  = cam->rts.edge_scroll_margin;
+            float mx = input->mouse_pos.x;
+            float my = input->mouse_pos.y;
+            if (mx >= 0.0f && mx < sw && my >= 0.0f && my < sh) {
+                if (mx < m)           panX   -= 1.0f;
+                else if (mx > sw - m) panX   += 1.0f;
+                if (my < m)           panFwd += 1.0f;
+                else if (my > sh - m) panFwd -= 1.0f;
+            }
+        }
+        fastPan = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    }
+
+    float panLenSq = panX * panX + panFwd * panFwd;
+    if (panLenSq > 0.0001f) {
+        if (panLenSq > 1.0f) {
+            float invLen = 1.0f / sqrtf(panLenSq);
+            panX   *= invLen;
+            panFwd *= invLen;
+        }
+        float span     = fmaxf(0.01f, cam->rts.max_altitude - cam->rts.min_altitude);
+        float altT     = Clamp((cam->rts_smooth_altitude - cam->rts.min_altitude) / span, 0.0f, 1.0f);
+        float panSpeed = Lerp(cam->rts.pan_speed_min, cam->rts.pan_speed_max, altT);
+        if (fastPan) panSpeed *= cam->rts.fast_pan_mult;
+
+        Vector3 right, forward;
+        SkiCameraGetPlanarBasis(cam, &right, &forward);
+        Vector3 moveDelta = Vector3Add(
+            Vector3Scale(right,   panX * panSpeed * dt),
+            Vector3Scale(forward, panFwd * panSpeed * dt)
+        );
+        cam->rts_target_focus.x += moveDelta.x;
+        cam->rts_target_focus.z += moveDelta.z;
+    }
+
+    // 4. Map boundary clamp & smooth terrain height following
+    ClampRtsFocusToBounds(cam, terrain, &cam->rts_target_focus.x, &cam->rts_target_focus.z);
+
+    float groundY = 0.0f;
+    if (terrain && terrain->loaded) {
+        groundY = SkiTerrainIsInside(terrain, cam->rts_target_focus.x, cam->rts_target_focus.z)
+            ? SkiTerrainGetHeight(terrain, cam->rts_target_focus.x, cam->rts_target_focus.z)
+            : terrain->base_y;
+    }
+    cam->rts_target_focus.y = groundY;
+    cam->anchor_pos         = cam->rts_target_focus;
+
+    Vector3 desiredFocus = {
+        cam->rts_target_focus.x,
+        groundY + cam->rts.target_y_offset,
+        cam->rts_target_focus.z
+    };
+    float desiredPitch = ComputeRtsPitchForAltitude(&cam->rts, cam->rts.altitude);
+
+    if (cam->snap_next_update) {
+        cam->smooth_focus         = desiredFocus;
+        cam->rts_smooth_altitude  = cam->rts.altitude;
+        cam->rts_smooth_yaw_deg   = cam->rts.yaw_deg;
+        cam->rts_smooth_pitch_deg = desiredPitch;
+        cam->snap_next_update     = false;
+    } else {
+        float alpha = ExpLerpFactor(cam->rts.damping, dt);
+        cam->smooth_focus         = Vector3Lerp(cam->smooth_focus, desiredFocus, alpha);
+        cam->rts_smooth_altitude  = Lerp(cam->rts_smooth_altitude, cam->rts.altitude, alpha);
+        cam->rts_smooth_yaw_deg   = Lerp(cam->rts_smooth_yaw_deg, cam->rts.yaw_deg, alpha);
+        float coupledPitch        = ComputeRtsPitchForAltitude(&cam->rts, cam->rts_smooth_altitude);
+        cam->rts_smooth_pitch_deg = Lerp(cam->rts_smooth_pitch_deg, coupledPitch, alpha);
+    }
+
+    // 5. Coupled altitude-to-pitch orbit placement
+    float sinP     = fmaxf(sinf(cam->rts_smooth_pitch_deg * DEG2RAD), 0.18f);
+    float distance = cam->rts_smooth_altitude / sinP;
+    Vector3 offset = ComputeOffsetFromOrbitAngles(cam->rts_smooth_yaw_deg,
+                                                  cam->rts_smooth_pitch_deg,
+                                                  distance);
+
+    cam->base_cam.target   = cam->smooth_focus;
+    cam->base_cam.position = Vector3Add(cam->smooth_focus, offset);
+    cam->base_cam.up       = (Vector3){ 0.0f, 1.0f, 0.0f };
+
+    ClampAboveTerrain(&cam->base_cam, terrain, fmaxf(cam->min_terrain_clearance, 2.0f));
+}
+
 void SkiCameraUpdate(SkiCameraCtrl *cam, float dt,
                      const SkiEntityPool *entities,
                      const SkiInput *input,
@@ -398,6 +645,9 @@ void SkiCameraUpdate(SkiCameraCtrl *cam, float dt,
             break;
         case SKI_CAM_FREE:
             UpdateFree(cam, dt, input, terrain);
+            break;
+        case SKI_CAM_RTS:
+            UpdateRts(cam, dt, input, terrain);
             break;
         case SKI_CAM_FIXED:
         default:

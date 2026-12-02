@@ -101,7 +101,8 @@ static int RunHeadlessGame(SkiConfig *cfg, const SkiPaths *paths) {
             SkiSceneUpdate(&scenes, gameDt);
             SkiEntitiesUpdateAnimations(&entities, &assets, gameDt);
             SkiEnvUpdate(&env, gameDt);
-            SkiCameraUpdate(&camera, gameDt, &entities, &input, &terrain);
+            float camDt = (camera.mode == SKI_CAM_RTS) ? fixedDt : gameDt;
+            SkiCameraUpdate(&camera, camDt, &entities, &input, &terrain);
             SkiParticlesUpdate(&particles, gameDt, SkiCameraGetShadowFocus(&camera), SkiCameraGetMoveSpeed(&camera));
         } else {
             SkiSceneUpdate(&scenes, fixedDt);
@@ -846,6 +847,73 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
            step27_lights_ok ? "OK" : "FAIL");
 
     // -------------------------------------------------------------------------
+    // Step 28: RTS Camera (SKI_CAM_RTS), Wind Sway & Anim Start-Frame
+    // -------------------------------------------------------------------------
+    bool step28_setup_ok = SkiLuaDoString(&luaVM,
+        "assert(engine.terrain.create_hills(32, 120, 8, 120, 0, 'green', false))\n"
+        "engine.camera.set_mode('rts')\n"
+        "assert(engine.camera.get_mode() == 'rts')\n"
+        "engine.camera.set_rts({\n"
+        "    min_altitude = 6, max_altitude = 70, altitude = 6,\n"
+        "    pitch_low_deg = 20, pitch_high_deg = 68,\n"
+        "    min_x = -40, max_x = 40, min_z = -40, max_z = 40,\n"
+        "    clamp_to_bounds = true, clamp_to_terrain = true\n"
+        "})\n"
+        "engine.camera.jump_to(12, -15, true)\n"
+        "S28_E = engine.entity.spawn({ position = { 0, 0, 0 }, wind_sway = 0.25 })\n"
+        "assert(S28_E ~= nil)\n"
+        "assert(engine.entity.set_wind_sway(S28_E, 0.65))\n"
+        "assert(engine.entity.play_anim(S28_E, 0, true, 24.0, 14.5))\n",
+        "step28_setup");
+
+    SkiCameraUpdate(&camCtrl, 1.0f / 60.0f, &entities, &input, &terrain);
+    float s28_low_pitch = SkiCameraGetRtsPitchDeg(&camCtrl);
+    float s28_ground_y  = SkiTerrainGetHeight(&terrain, 12.0f, -15.0f);
+    bool step28_jump_ok = (fabsf(camCtrl.base_cam.target.x - 12.0f) < 0.05f)
+                       && (fabsf(camCtrl.base_cam.target.z + 15.0f) < 0.05f)
+                       && (fabsf(camCtrl.base_cam.target.y - (s28_ground_y + camCtrl.rts.target_y_offset)) < 0.05f);
+
+    bool step28_high_setup = SkiLuaDoString(&luaVM,
+        "engine.camera.set_rts({ altitude = 70 })\n"
+        "engine.camera.jump_to(250, -300, true)\n",
+        "step28_high");
+    SkiCameraUpdate(&camCtrl, 1.0f / 60.0f, &entities, &input, &terrain);
+    float s28_high_pitch = SkiCameraGetRtsPitchDeg(&camCtrl);
+
+    bool step28_pitch_ok = (s28_low_pitch < 24.0f) && (s28_high_pitch > 64.0f)
+                        && (s28_high_pitch > s28_low_pitch + 35.0f);
+    bool step28_clamp_ok = (fabsf(camCtrl.base_cam.target.x - 40.0f) < 0.05f)
+                        && (fabsf(camCtrl.base_cam.target.z + 40.0f) < 0.05f);
+
+    bool step28_sway_anim_ok = false;
+    for (int i = 0; i <= entities.highest_used_slot; i++) {
+        if (entities.slots[i].occupied && !entities.slots[i].pending_destroy &&
+            entities.slots[i].wind_sway > 0.60f && entities.slots[i].anim_index == 0 &&
+            entities.slots[i].anim_frame > 14.0f) {
+            step28_sway_anim_ok = true;
+            break;
+        }
+    }
+
+    bool step28_verify_ok = SkiLuaDoString(&luaVM,
+        "local r = engine.camera.get_rts()\n"
+        "assert(r ~= nil and r.altitude > 69 and r.pitch_deg > 64 and r.zoom_t > 0.98)\n"
+        "assert(engine.entity.destroy(S28_E))\n"
+        "engine.camera.reset()\n",
+        "step28_cleanup");
+    SkiEntitiesFlushDestroy(&entities);
+
+    bool step28_ok = step28_setup_ok && step28_high_setup && step28_jump_ok
+                  && step28_pitch_ok && step28_clamp_ok && step28_sway_anim_ok
+                  && step28_verify_ok && !SkiLuaHasError(&luaVM);
+    all_ok &= step28_ok;
+    printf("[Ski] Step 28 headless RTS cam/anim:  rts_cam=%s, pitch_curve=%s, clamp=%s, sway_anim=%s\n",
+           (step28_setup_ok && step28_jump_ok && step28_verify_ok) ? "OK" : "FAIL",
+           step28_pitch_ok ? "OK" : "FAIL",
+           step28_clamp_ok ? "OK" : "FAIL",
+           step28_sway_anim_ok ? "OK" : "FAIL");
+
+    // -------------------------------------------------------------------------
     // Clean Reverse-Order Teardown
     // -------------------------------------------------------------------------
     SkiLuaShutdown(&luaVM);
@@ -1049,7 +1117,8 @@ int main(int argc, char **argv) {
                     SkiSceneUpdate(&scenes, gameDt);
                     SkiEntitiesUpdateAnimations(&entities, &assets, gameDt);
                     SkiEnvUpdate(&env, gameDt);
-                    SkiCameraUpdate(&camera, gameDt, &entities, &input, &terrain);
+                    float camDt = (camera.mode == SKI_CAM_RTS) ? dt : gameDt;
+                    SkiCameraUpdate(&camera, camDt, &entities, &input, &terrain);
                     SkiParticlesUpdate(&particles, gameDt,
                                        SkiCameraGetShadowFocus(&camera),
                                        SkiCameraGetMoveSpeed(&camera));

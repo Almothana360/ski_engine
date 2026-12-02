@@ -24,7 +24,7 @@ uniform float specStrength;
 uniform float specShininess;
 uniform float rimStrength;
 uniform int styleMode;     // 0 = Clean Cel, 1 = Comic Hatching, 2 = Halftone Dots
-uniform int isGround;      // 1 = procedural two-tone grass plane
+uniform int isGround;      // 1 = procedural macro-meadow grass + slope rock
 uniform int cloudsEnabled; // 1 = drifting cloud shadows
 
 // Per-entity combat VFX
@@ -131,10 +131,27 @@ void main() {
     // Multiply model albedo texture with tint (untextured primitives get 1x1 white automatically)
     vec3 baseColor = texel.rgb * colDiffuse.rgb;
     if (isGround == 1) {
-        float n = valueNoise(fragPosition.xz * 0.32) * 0.70
-                + valueNoise(fragPosition.xz * 1.05) * 0.30;
-        float grassPatch = toonStep(0.50, n);
-        baseColor = mix(baseColor * 0.90, baseColor * 1.06, grassPatch);
+        // Multi-scale macro-meadow + fine grass patches for large RTS battlefields
+        float macroN = valueNoise(fragPosition.xz * 0.045) * 0.65
+                     + valueNoise(fragPosition.xz * 0.115 + vec2(17.3, -9.1)) * 0.35;
+        float fineN  = valueNoise(fragPosition.xz * 0.34) * 0.70
+                     + valueNoise(fragPosition.xz * 1.05) * 0.30;
+
+        float macroBand  = toonStep(0.48, macroN);
+        float grassPatch = toonStep(0.50, fineN);
+
+        vec3 lushTone = baseColor * mix(0.92, 1.05, grassPatch);
+        vec3 dryTone  = mix(baseColor, vec3(0.46, 0.44, 0.30), 0.24) * mix(0.93, 1.04, grassPatch);
+        vec3 meadow   = mix(lushTone, dryTone, macroBand * 0.65);
+
+        // Slope-based rock/cliff exposure on steeper hillsides
+        float slope     = 1.0 - clamp(N.y, 0.0, 1.0);
+        float rockNoise = valueNoise(fragPosition.xz * 0.28 + vec2(4.2, 11.7));
+        float rockMask  = smoothstep(0.14, 0.28, slope + (rockNoise - 0.5) * 0.07);
+        float rockBand  = toonStep(0.46, valueNoise(fragPosition.xz * 0.55));
+        vec3 rockColor  = mix(vec3(0.36, 0.35, 0.33), vec3(0.48, 0.45, 0.41), rockBand);
+
+        baseColor = mix(meadow, rockColor, rockMask);
     }
 
     float NdotL = dot(N, L);

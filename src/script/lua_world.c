@@ -549,6 +549,8 @@ static int LuaEntitySpawn(lua_State *L) {
     if (SKI_HANDLE_VALID(id) && lua_gettop(L) >= 1 && lua_istable(L, 1)) {
         float emis = ReadOptFieldFloat(L, 1, "emissive", 0.0f);
         if (emis > 0.0f) SkiEntitiesSetEmissive(ctx->entities, id, emis);
+        float sway = ReadOptFieldFloat(L, 1, "wind_sway", 0.0f);
+        if (sway > 0.0f) SkiEntitiesSetWindSway(ctx->entities, id, sway);
     }
     if (!SKI_HANDLE_VALID(id)) lua_pushnil(L);
     else lua_pushinteger(L, (lua_Integer)id.raw);
@@ -723,6 +725,16 @@ static int LuaEntitySetHitFlash(lua_State *L) {
     return 1;
 }
 
+// engine.entity.set_wind_sway(id, amount) -> bool
+static int LuaEntitySetWindSway(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->entities) return luaL_error(L, "engine.entity unavailable");
+    SkiEntityId id = ReadEntityId(L, 1);
+    float amount   = (float)luaL_checknumber(L, 2);
+    lua_pushboolean(L, SkiEntitiesSetWindSway(ctx->entities, id, amount) ? 1 : 0);
+    return 1;
+}
+
 static int LuaEntitySetVisible(lua_State *L) {
     SkiEngineContext *ctx = SkiLuaGetContext(L);
     if (!ctx || !ctx->entities) return luaL_error(L, "engine.entity unavailable");
@@ -805,7 +817,7 @@ static int LuaEntityGetModel(lua_State *L) {
     return 1;
 }
 
-// engine.entity.play_anim(id, anim_index [, loop [, fps]]) -> bool
+// engine.entity.play_anim(id, anim_index [, loop [, fps [, start_frame]]]) -> bool
 static int LuaEntityPlayAnim(lua_State *L) {
     SkiEngineContext *ctx = SkiLuaGetContext(L);
     if (!ctx || !ctx->entities) return luaL_error(L, "engine.entity unavailable");
@@ -813,7 +825,12 @@ static int LuaEntityPlayAnim(lua_State *L) {
     int anim_idx   = (int)luaL_checkinteger(L, 2);
     bool loop      = (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) ? (lua_toboolean(L, 3) != 0) : true;
     float fps      = (float)luaL_optnumber(L, 4, 30.0);
-    lua_pushboolean(L, SkiEntitiesPlayAnimation(ctx->entities, id, anim_idx, loop, fps) ? 1 : 0);
+    if (lua_gettop(L) >= 5 && !lua_isnil(L, 5)) {
+        float start_frame = (float)luaL_checknumber(L, 5);
+        lua_pushboolean(L, SkiEntitiesPlayAnimationEx(ctx->entities, id, anim_idx, loop, fps, start_frame) ? 1 : 0);
+    } else {
+        lua_pushboolean(L, SkiEntitiesPlayAnimation(ctx->entities, id, anim_idx, loop, fps) ? 1 : 0);
+    }
     return 1;
 }
 
@@ -1048,9 +1065,82 @@ static int LuaCameraSetMode(lua_State *L) {
         SkiCameraSetMode(ctx->camera, SKI_CAM_FREE);
     } else if (StrEqNoCase(m, "fixed")) {
         SkiCameraSetMode(ctx->camera, SKI_CAM_FIXED);
+    } else if (StrEqNoCase(m, "rts")) {
+        SkiCameraSetMode(ctx->camera, SKI_CAM_RTS);
     } else {
-        return luaL_argerror(L, 1, "expected 'topdown', 'orbital', 'free', or 'fixed'");
+        return luaL_argerror(L, 1, "expected 'topdown', 'orbital', 'free', 'fixed', or 'rts'");
     }
+    return 0;
+}
+
+static int LuaCameraSetRts(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->camera) return luaL_error(L, "engine.camera unavailable");
+    luaL_checktype(L, 1, LUA_TTABLE);
+
+    SkiRtsCamParams p = ctx->camera->rts;
+    p.altitude           = ReadOptFieldFloat(L, 1, "altitude",           p.altitude);
+    p.min_altitude       = ReadOptFieldFloat(L, 1, "min_altitude",       p.min_altitude);
+    p.max_altitude       = ReadOptFieldFloat(L, 1, "max_altitude",       p.max_altitude);
+    p.pitch_low_deg      = ReadOptFieldFloat(L, 1, "pitch_low_deg",      p.pitch_low_deg);
+    p.pitch_high_deg     = ReadOptFieldFloat(L, 1, "pitch_high_deg",     p.pitch_high_deg);
+    p.pitch_offset_deg   = ReadOptFieldFloat(L, 1, "pitch_offset_deg",   p.pitch_offset_deg);
+    p.yaw_deg            = ReadOptFieldFloat(L, 1, "yaw_deg",            p.yaw_deg);
+    p.pan_speed_min      = ReadOptFieldFloat(L, 1, "pan_speed_min",      p.pan_speed_min);
+    p.pan_speed_max      = ReadOptFieldFloat(L, 1, "pan_speed_max",      p.pan_speed_max);
+    p.fast_pan_mult      = ReadOptFieldFloat(L, 1, "fast_pan_mult",      p.fast_pan_mult);
+    p.zoom_speed         = ReadOptFieldFloat(L, 1, "zoom_speed",         p.zoom_speed);
+    p.rotate_speed_deg   = ReadOptFieldFloat(L, 1, "rotate_speed_deg",   p.rotate_speed_deg);
+    p.mmb_yaw_sens       = ReadOptFieldFloat(L, 1, "mmb_yaw_sens",       p.mmb_yaw_sens);
+    p.mmb_pitch_sens     = ReadOptFieldFloat(L, 1, "mmb_pitch_sens",     p.mmb_pitch_sens);
+    p.edge_scroll_margin = ReadOptFieldFloat(L, 1, "edge_scroll_margin", p.edge_scroll_margin);
+    p.damping            = ReadOptFieldFloat(L, 1, "damping",            p.damping);
+    p.target_y_offset    = ReadOptFieldFloat(L, 1, "target_y_offset",    p.target_y_offset);
+    p.min_x              = ReadOptFieldFloat(L, 1, "min_x",              p.min_x);
+    p.max_x              = ReadOptFieldFloat(L, 1, "max_x",              p.max_x);
+    p.min_z              = ReadOptFieldFloat(L, 1, "min_z",              p.min_z);
+    p.max_z              = ReadOptFieldFloat(L, 1, "max_z",              p.max_z);
+    p.clamp_to_bounds    = ReadOptFieldBool(L,  1, "clamp_to_bounds",    p.clamp_to_bounds);
+    p.clamp_to_terrain   = ReadOptFieldBool(L,  1, "clamp_to_terrain",   p.clamp_to_terrain);
+    p.allow_wasd         = ReadOptFieldBool(L,  1, "allow_wasd",         p.allow_wasd);
+    p.allow_qe_rotate    = ReadOptFieldBool(L,  1, "allow_qe_rotate",    p.allow_qe_rotate);
+    p.allow_edge_scroll  = ReadOptFieldBool(L,  1, "allow_edge_scroll",  p.allow_edge_scroll);
+    p.allow_mmb_orbit    = ReadOptFieldBool(L,  1, "allow_mmb_orbit",    p.allow_mmb_orbit);
+    p.allow_wheel_zoom   = ReadOptFieldBool(L,  1, "allow_wheel_zoom",   p.allow_wheel_zoom);
+
+    SkiCameraSetRtsParams(ctx->camera, p);
+    return 0;
+}
+
+static int LuaCameraGetRts(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    lua_newtable(L);
+    if (!ctx || !ctx->camera) return 1;
+
+    const SkiCameraCtrl *c = ctx->camera;
+    float span = fmaxf(0.01f, c->rts.max_altitude - c->rts.min_altitude);
+    float zoomT = (c->rts_smooth_altitude - c->rts.min_altitude) / span;
+    if (zoomT < 0.0f) zoomT = 0.0f;
+    if (zoomT > 1.0f) zoomT = 1.0f;
+
+    lua_pushnumber(L, (lua_Number)c->rts_smooth_altitude);  lua_setfield(L, -2, "altitude");
+    lua_pushnumber(L, (lua_Number)c->rts_smooth_pitch_deg); lua_setfield(L, -2, "pitch_deg");
+    lua_pushnumber(L, (lua_Number)c->rts_smooth_yaw_deg);   lua_setfield(L, -2, "yaw_deg");
+    lua_pushnumber(L, (lua_Number)c->rts.pitch_offset_deg); lua_setfield(L, -2, "pitch_offset_deg");
+    lua_pushnumber(L, (lua_Number)c->rts.min_altitude);     lua_setfield(L, -2, "min_altitude");
+    lua_pushnumber(L, (lua_Number)c->rts.max_altitude);     lua_setfield(L, -2, "max_altitude");
+    lua_pushnumber(L, (lua_Number)zoomT);                   lua_setfield(L, -2, "zoom_t");
+    return 1;
+}
+
+// engine.camera.jump_to(x, z [, snap])
+static int LuaCameraJumpTo(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->camera) return luaL_error(L, "engine.camera unavailable");
+    float x = (float)luaL_checknumber(L, 1);
+    float z = (float)luaL_checknumber(L, 2);
+    bool snap = (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) ? (lua_toboolean(L, 3) != 0) : false;
+    SkiCameraJumpTo(ctx->camera, ctx->terrain, x, z, snap);
     return 0;
 }
 
@@ -1271,6 +1361,7 @@ bool SkiLuaBindWorld(SkiLuaVM *vm) {
         { "set_material_finish", LuaEntitySetMaterialFinish },
         { "set_emissive",        LuaEntitySetEmissive },
         { "set_hit_flash",       LuaEntitySetHitFlash },
+        { "set_wind_sway",       LuaEntitySetWindSway },
         { "set_visible",         LuaEntitySetVisible },
         { "set_persistent",      LuaEntitySetPersistent },
         { "set_flags",           LuaEntitySetFlags },
@@ -1310,6 +1401,9 @@ bool SkiLuaBindWorld(SkiLuaVM *vm) {
         { "follow_entity",   LuaCameraFollowEntity },
         { "clear_follow",    LuaCameraClearFollow },
         { "set_topdown",     LuaCameraSetTopDown },
+        { "set_rts",         LuaCameraSetRts },
+        { "get_rts",         LuaCameraGetRts },
+        { "jump_to",         LuaCameraJumpTo },
         { "set_orbital",     LuaCameraSetOrbital },
         { "set_position",    LuaCameraSetPosition },
         { "get_position",    LuaCameraGetPosition },
