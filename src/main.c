@@ -1299,6 +1299,8 @@ int main(int argc, char **argv) {
             .shadow_map = shadowMap
         };
 
+        SkiEntitiesSetViewPos(&entities, renderCam.position);
+
         BeginDrawing();
             ClearBackground(SkiEnvGetClearColor(&env));
             SkiEnvPushUniforms(&env, &shaders, renderCam.position, lightVP);

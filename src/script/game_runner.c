@@ -71,6 +71,7 @@ static void ResetGameSubsystemsForReload(SkiEngineContext *ctx) {
 
     if (ctx->entities) {
         ctx->entities->render_alpha = 1.0f;
+        SkiEntitiesSetOutlineMaxDist(ctx->entities, 0.0f);
         SkiEntitiesClearAll(ctx->entities);
         SkiEntitiesFlushDestroy(ctx->entities);
     }

@@ -828,6 +828,10 @@ function engine.entity.set_hit_flash(id, amount, color) end
 ---@return boolean
 function engine.entity.set_wind_sway(id, amount) end
 
+---Culls entity inverted-hull outlines beyond max_dist world units (0 = unlimited).
+---@param max_dist number
+function engine.entity.set_outline_max_dist(max_dist) end
+
 ---@param desc_or_model? SkiEntitySpawnDesc | SkiAssetId
 ---@return SkiEntityId | nil
 function engine.entity.spawn(desc_or_model) end

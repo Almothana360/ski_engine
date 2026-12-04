@@ -17,6 +17,17 @@ static bool IsCustomShaderCompiled(Shader s, Shader defaultShader) {
     return (s.id != 0 && s.id != defaultShader.id);
 }
 
+static void BindSkinningLocations(Shader *sh, int *outUseSkinLoc) {
+    int idLoc = GetShaderLocationAttrib(*sh, "vertexBoneIds");
+    if (idLoc >= 0) sh->locs[SHADER_LOC_VERTEX_BONEIDS] = idLoc;
+    int wtLoc = GetShaderLocationAttrib(*sh, "vertexBoneWeights");
+    if (wtLoc >= 0) sh->locs[SHADER_LOC_VERTEX_BONEWEIGHTS] = wtLoc;
+    int bmLoc = GetShaderLocation(*sh, "boneMatrices");
+    if (bmLoc < 0) bmLoc = GetShaderLocation(*sh, "boneMatrices[0]");
+    if (bmLoc >= 0) sh->locs[SHADER_LOC_BONE_MATRICES] = bmLoc;
+    if (outUseSkinLoc) *outUseSkinLoc = GetShaderLocation(*sh, "useSkinning");
+}
+
 static void FillToonRampPixels(Color pixels[256], const Vector4 bands[4]) {
     for (int i = 0; i < 256; i++) {
         float u = (float)i / 255.0f;
@@ -232,6 +243,10 @@ bool SkiShadersReload(SkiShaderBundle *b, const SkiPaths *paths, Shader defaultS
     b->toon.locs[SHADER_LOC_MATRIX_NORMAL] = GetShaderLocation(b->toon, "matNormal");
     b->toon.locs[SHADER_LOC_MAP_DIFFUSE]   = GetShaderLocation(b->toon, "texture0");
 
+    BindSkinningLocations(&b->shadowDepth, &b->shadowUseSkinLoc);
+    BindSkinningLocations(&b->toon,        &b->toonUseSkinLoc);
+    BindSkinningLocations(&b->outline,     &b->outUseSkinLoc);
+
     int plPosLoc = GetShaderLocation(b->toon, "pointLightPosRadius");
     if (plPosLoc < 0) plPosLoc = GetShaderLocation(b->toon, "pointLightPosRadius[0]");
     int plColLoc = GetShaderLocation(b->toon, "pointLightColorInt");
@@ -315,6 +330,7 @@ bool SkiShadersReload(SkiShaderBundle *b, const SkiPaths *paths, Shader defaultS
     }
     SkiShadersSetEntityFx(b, 0.0f, 0.0f, (Vector3){ 1.0f, 1.0f, 1.0f });
     SkiShadersSetWindSway(b, 0.0f);
+    SkiShadersSetUseSkinning(b, 0);
 
     SetShaderValue(b->sky, b->skyLoc.horizonColor, horizonColor, SHADER_UNIFORM_VEC3);
     SetShaderValue(b->sky, b->skyLoc.midSkyColor, midSkyColor, SHADER_UNIFORM_VEC3);
@@ -370,6 +386,19 @@ void SkiShadersSetWindSway(const SkiShaderBundle *b, float windSway) {
     }
     if (b->outLoc.windSway >= 0) {
         SetShaderValue(b->outline, b->outLoc.windSway, &windSway, SHADER_UNIFORM_FLOAT);
+    }
+}
+
+void SkiShadersSetUseSkinning(const SkiShaderBundle *b, int useSkinning) {
+    if (!b || !b->loaded) return;
+    if (b->shadowUseSkinLoc >= 0) {
+        SetShaderValue(b->shadowDepth, b->shadowUseSkinLoc, &useSkinning, SHADER_UNIFORM_INT);
+    }
+    if (b->toonUseSkinLoc >= 0) {
+        SetShaderValue(b->toon, b->toonUseSkinLoc, &useSkinning, SHADER_UNIFORM_INT);
+    }
+    if (b->outUseSkinLoc >= 0) {
+        SetShaderValue(b->outline, b->outUseSkinLoc, &useSkinning, SHADER_UNIFORM_INT);
     }
 }
 

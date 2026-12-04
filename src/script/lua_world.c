@@ -725,6 +725,14 @@ static int LuaEntitySetHitFlash(lua_State *L) {
     return 1;
 }
 
+// engine.entity.set_outline_max_dist(max_dist)
+static int LuaEntitySetOutlineMaxDist(lua_State *L) {
+    SkiEngineContext *ctx = SkiLuaGetContext(L);
+    if (!ctx || !ctx->entities) return luaL_error(L, "engine.entity unavailable");
+    SkiEntitiesSetOutlineMaxDist(ctx->entities, (float)luaL_checknumber(L, 1));
+    return 0;
+}
+
 // engine.entity.set_wind_sway(id, amount) -> bool
 static int LuaEntitySetWindSway(lua_State *L) {
     SkiEngineContext *ctx = SkiLuaGetContext(L);
@@ -1361,7 +1369,8 @@ bool SkiLuaBindWorld(SkiLuaVM *vm) {
         { "set_material_finish", LuaEntitySetMaterialFinish },
         { "set_emissive",        LuaEntitySetEmissive },
         { "set_hit_flash",       LuaEntitySetHitFlash },
-        { "set_wind_sway",       LuaEntitySetWindSway },
+        { "set_wind_sway",        LuaEntitySetWindSway },
+        { "set_outline_max_dist", LuaEntitySetOutlineMaxDist },
         { "set_visible",         LuaEntitySetVisible },
         { "set_persistent",      LuaEntitySetPersistent },
         { "set_flags",           LuaEntitySetFlags },

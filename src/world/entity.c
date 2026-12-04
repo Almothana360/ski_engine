@@ -2,6 +2,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static SkiEntity *LookupRaw(SkiEntityPool *pool, SkiEntityId id) {
@@ -85,16 +86,59 @@ static void ComputeInterpolatedTransform(const SkiEntityPool *pool, const SkiEnt
     }
 }
 
-static void ApplyEntityAnimationPose(const SkiEntity *e, SkiModelAsset *asset) {
-    if (!asset || !asset->animations || asset->anim_count <= 0) return;
-    if (e->anim_index < 0 || e->anim_index >= asset->anim_count) return;
+typedef struct SkiDrawSortItem {
+    int slot;
+    uint32_t model_raw;
+    int anim_idx;
+    int anim_frame;
+} SkiDrawSortItem;
 
-    const ModelAnimation *anim = &asset->animations[e->anim_index];
-    if (anim->frameCount <= 0) return;
+static SkiDrawSortItem s_draw_order[SKI_MAX_ENTITIES];
 
-    int frame = (int)e->anim_frame % anim->frameCount;
-    if (frame < 0) frame += anim->frameCount;
-    UpdateModelAnimation(asset->model, *anim, frame);
+static int CompareDrawSortItems(const void *pa, const void *pb) {
+    const SkiDrawSortItem *a = (const SkiDrawSortItem *)pa;
+    const SkiDrawSortItem *b = (const SkiDrawSortItem *)pb;
+    if (a->model_raw  != b->model_raw)  return (a->model_raw  < b->model_raw)  ? -1 : 1;
+    if (a->anim_idx   != b->anim_idx)   return (a->anim_idx   < b->anim_idx)   ? -1 : 1;
+    if (a->anim_frame != b->anim_frame) return (a->anim_frame < b->anim_frame) ? -1 : 1;
+    return (a->slot < b->slot) ? -1 : 1;
+}
+
+static bool ModelSupportsGpuSkinning(const SkiModelAsset *asset) {
+    if (!asset || asset->model.meshCount <= 0) return false;
+    if (asset->model.boneCount <= 0 || asset->model.boneCount > 128) return false;
+    for (int m = 0; m < asset->model.meshCount; m++) {
+        if (asset->model.meshes[m].boneMatrices != NULL) return true;
+    }
+    return false;
+}
+
+static int ComputeEntityAnimFrame(const SkiEntity *e, const SkiModelAsset *asset, int step) {
+    if (!asset || !asset->animations || asset->anim_count <= 0) return -1;
+    if (e->anim_index < 0 || e->anim_index >= asset->anim_count) return -1;
+    int fc = asset->animations[e->anim_index].frameCount;
+    if (fc <= 0) return -1;
+
+    int frame = (int)e->anim_frame % fc;
+    if (frame < 0) frame += fc;
+    if (step > 1 && fc > step) {
+        frame = (frame / step) * step;
+    }
+    return frame;
+}
+
+static bool ApplyEntityAnimationPoseFast(SkiModelAsset *asset, int anim_index, int frame) {
+    if (!asset || !asset->animations || anim_index < 0 || anim_index >= asset->anim_count) return false;
+    const ModelAnimation *anim = &asset->animations[anim_index];
+    if (anim->frameCount <= 0 || frame < 0) return false;
+    int f = frame % anim->frameCount;
+
+    if (ModelSupportsGpuSkinning(asset)) {
+        UpdateModelAnimationBones(asset->model, *anim, f);
+        return true;
+    }
+    UpdateModelAnimation(asset->model, *anim, f);
+    return false;
 }
 
 static void ReleaseSlotImmediate(SkiEntityPool *pool, uint16_t idx) {
@@ -309,6 +353,16 @@ Vector3 SkiEntitiesGetRenderPosition(const SkiEntityPool *pool, SkiEntityId id) 
     return Vector3Lerp(e->prev_position, e->position, Clamp(pool->render_alpha, 0.0f, 1.0f));
 }
 
+void SkiEntitiesSetViewPos(SkiEntityPool *pool, Vector3 view_pos) {
+    if (!pool) return;
+    pool->view_pos = view_pos;
+}
+
+void SkiEntitiesSetOutlineMaxDist(SkiEntityPool *pool, float max_dist) {
+    if (!pool) return;
+    pool->outline_max_dist = (max_dist > 0.0f) ? max_dist : 0.0f;
+}
+
 bool SkiEntitiesSetPosition(SkiEntityPool *pool, SkiEntityId id, Vector3 pos) {
     SkiEntity *e = SkiEntitiesGet(pool, id);
     if (!e) return false;
@@ -468,18 +522,60 @@ void SkiEntitiesDrawShadowPass(const SkiEntityPool *pool, SkiAssetCache *assets,
                                const SkiShaderBundle *shaders) {
     if (!pool || pool->headless || !pool->slots || !assets || !shaders || !shaders->loaded) return;
 
+    int count = 0;
     for (int i = 0; i <= pool->highest_used_slot; i++) {
         const SkiEntity *e = &pool->slots[i];
         if (!e->occupied || e->pending_destroy) continue;
         if (!(e->flags & SKI_ENTITY_VISIBLE) || !(e->flags & SKI_ENTITY_CAST_SHADOW)) continue;
 
-        SkiModelAsset *asset = SkiAssetsGetModel(assets, e->model_id);
+        const SkiModelAsset *asset = SkiAssetsGetModelConst(assets, e->model_id);
         if (!asset || asset->model.meshCount <= 0) continue;
 
-        ApplyEntityAnimationPose(e, asset);
+        s_draw_order[count++] = (SkiDrawSortItem){
+            .slot       = i,
+            .model_raw  = e->model_id.raw,
+            .anim_idx   = e->anim_index,
+            .anim_frame = ComputeEntityAnimFrame(e, asset, 2)
+        };
+    }
+    if (count > 1) {
+        qsort(s_draw_order, (size_t)count, sizeof(SkiDrawSortItem), CompareDrawSortItems);
+    }
 
-        for (int m = 0; m < asset->model.materialCount; m++) {
-            asset->model.materials[m].shader = shaders->shadowDepth;
+    uint32_t lastPoseModel = 0;
+    uint32_t lastShdModel  = 0;
+    int lastAnim           = -999;
+    int lastFrame          = -999;
+    int lastSkinFlag       = -1;
+
+    for (int k = 0; k < count; k++) {
+        const SkiDrawSortItem *it = &s_draw_order[k];
+        const SkiEntity *e = &pool->slots[it->slot];
+        SkiModelAsset *asset = SkiAssetsGetModel(assets, e->model_id);
+        if (!asset) continue;
+
+        int useSkin = 0;
+        if (it->anim_frame >= 0) {
+            if (it->model_raw != lastPoseModel || it->anim_idx != lastAnim || it->anim_frame != lastFrame) {
+                useSkin = ApplyEntityAnimationPoseFast(asset, it->anim_idx, it->anim_frame) ? 1 : 0;
+                lastPoseModel = it->model_raw;
+                lastAnim      = it->anim_idx;
+                lastFrame     = it->anim_frame;
+            } else {
+                useSkin = ModelSupportsGpuSkinning(asset) ? 1 : 0;
+            }
+        }
+
+        if (useSkin != lastSkinFlag) {
+            SkiShadersSetUseSkinning(shaders, useSkin);
+            lastSkinFlag = useSkin;
+        }
+
+        if (it->model_raw != lastShdModel) {
+            for (int m = 0; m < asset->model.materialCount; m++) {
+                asset->model.materials[m].shader = shaders->shadowDepth;
+            }
+            lastShdModel = it->model_raw;
         }
 
         Vector3 drawPos, axis;
@@ -487,11 +583,39 @@ void SkiEntitiesDrawShadowPass(const SkiEntityPool *pool, SkiAssetCache *assets,
         ComputeInterpolatedTransform(pool, e, &drawPos, &axis, &angleDeg);
         DrawModelEx(asset->model, drawPos, axis, angleDeg, e->scale, WHITE);
     }
+
+    SkiShadersSetUseSkinning(shaders, 0);
 }
 
 void SkiEntitiesDrawToonPass(const SkiEntityPool *pool, SkiAssetCache *assets,
                              const SkiShaderBundle *shaders) {
     if (!pool || pool->headless || !pool->slots || !assets || !shaders || !shaders->loaded) return;
+
+    int count = 0;
+    for (int i = 0; i <= pool->highest_used_slot; i++) {
+        const SkiEntity *e = &pool->slots[i];
+        if (!e->occupied || e->pending_destroy) continue;
+        if (!(e->flags & SKI_ENTITY_VISIBLE)) continue;
+
+        const SkiModelAsset *asset = SkiAssetsGetModelConst(assets, e->model_id);
+        if (!asset || asset->model.meshCount <= 0) continue;
+
+        s_draw_order[count++] = (SkiDrawSortItem){
+            .slot       = i,
+            .model_raw  = e->model_id.raw,
+            .anim_idx   = e->anim_index,
+            .anim_frame = ComputeEntityAnimFrame(e, asset, 1)
+        };
+    }
+    if (count > 1) {
+        qsort(s_draw_order, (size_t)count, sizeof(SkiDrawSortItem), CompareDrawSortItems);
+    }
+
+    uint32_t lastPoseModel = 0;
+    uint32_t lastShdModel  = 0;
+    int lastAnim           = -999;
+    int lastFrame          = -999;
+    int lastSkinFlag       = -1;
 
     float lastSpec  = -1.0f;
     float lastShin  = -1.0f;
@@ -501,18 +625,34 @@ void SkiEntitiesDrawToonPass(const SkiEntityPool *pool, SkiAssetCache *assets,
     float lastSway  = -1.0f;
     Vector3 lastFlashCol = { -1.0f, -1.0f, -1.0f };
 
-    for (int i = 0; i <= pool->highest_used_slot; i++) {
-        const SkiEntity *e = &pool->slots[i];
-        if (!e->occupied || e->pending_destroy) continue;
-        if (!(e->flags & SKI_ENTITY_VISIBLE)) continue;
-
+    for (int k = 0; k < count; k++) {
+        const SkiDrawSortItem *it = &s_draw_order[k];
+        const SkiEntity *e = &pool->slots[it->slot];
         SkiModelAsset *asset = SkiAssetsGetModel(assets, e->model_id);
-        if (!asset || asset->model.meshCount <= 0) continue;
+        if (!asset) continue;
 
-        ApplyEntityAnimationPose(e, asset);
+        int useSkin = 0;
+        if (it->anim_frame >= 0) {
+            if (it->model_raw != lastPoseModel || it->anim_idx != lastAnim || it->anim_frame != lastFrame) {
+                useSkin = ApplyEntityAnimationPoseFast(asset, it->anim_idx, it->anim_frame) ? 1 : 0;
+                lastPoseModel = it->model_raw;
+                lastAnim      = it->anim_idx;
+                lastFrame     = it->anim_frame;
+            } else {
+                useSkin = ModelSupportsGpuSkinning(asset) ? 1 : 0;
+            }
+        }
 
-        for (int m = 0; m < asset->model.materialCount; m++) {
-            asset->model.materials[m].shader = shaders->toon;
+        if (useSkin != lastSkinFlag) {
+            SkiShadersSetUseSkinning(shaders, useSkin);
+            lastSkinFlag = useSkin;
+        }
+
+        if (it->model_raw != lastShdModel) {
+            for (int m = 0; m < asset->model.materialCount; m++) {
+                asset->model.materials[m].shader = shaders->toon;
+            }
+            lastShdModel = it->model_raw;
         }
 
         if (fabsf(e->spec_strength - lastSpec) > 1e-4f ||
@@ -544,9 +684,9 @@ void SkiEntitiesDrawToonPass(const SkiEntityPool *pool, SkiAssetCache *assets,
         DrawModelEx(asset->model, drawPos, axis, angleDeg, e->scale, e->tint);
     }
 
-    // Reset per-entity FX so subsequent toon particle draws stay unaffected
     SkiShadersSetEntityFx(shaders, 0.0f, 0.0f, (Vector3){ 1.0f, 1.0f, 1.0f });
     SkiShadersSetWindSway(shaders, 0.0f);
+    SkiShadersSetUseSkinning(shaders, 0);
 }
 
 void SkiEntitiesDrawOutlinePass(const SkiEntityPool *pool, SkiAssetCache *assets,
@@ -554,25 +694,53 @@ void SkiEntitiesDrawOutlinePass(const SkiEntityPool *pool, SkiAssetCache *assets
     if (!pool || pool->headless || !pool->slots || !assets || !shaders || !shaders->loaded) return;
     if (env && !env->outlines_enabled) return;
 
-    bool batchStarted = false;
-    float lastOutSway = -1.0f;
+    float maxDistSq = (pool->outline_max_dist > 0.0f)
+        ? (pool->outline_max_dist * pool->outline_max_dist)
+        : 0.0f;
 
+    int count = 0;
     for (int i = 0; i <= pool->highest_used_slot; i++) {
         const SkiEntity *e = &pool->slots[i];
         if (!e->occupied || e->pending_destroy) continue;
         if (!(e->flags & SKI_ENTITY_VISIBLE) || !(e->flags & SKI_ENTITY_OUTLINE)) continue;
 
-        SkiModelAsset *asset = SkiAssetsGetModel(assets, e->model_id);
+        if (maxDistSq > 0.0f && Vector3DistanceSqr(e->position, pool->view_pos) > maxDistSq) {
+            continue;
+        }
+
+        const SkiModelAsset *asset = SkiAssetsGetModelConst(assets, e->model_id);
         if (!asset || !asset->has_outline) continue;
 
-        bool useAnimatedModel = (asset->animations != NULL && asset->anim_count > 0 && e->anim_index >= 0);
-        if (!useAnimatedModel && asset->outline_model.meshCount <= 0) continue;
+        int qFrame = ComputeEntityAnimFrame(e, asset, 2);
+        if (qFrame < 0 && asset->outline_model.meshCount <= 0) continue;
 
-        if (!batchStarted) {
-            rlDrawRenderBatchActive();
-            rlSetCullFace(RL_CULL_FACE_FRONT);
-            batchStarted = true;
-        }
+        s_draw_order[count++] = (SkiDrawSortItem){
+            .slot       = i,
+            .model_raw  = e->model_id.raw,
+            .anim_idx   = e->anim_index,
+            .anim_frame = qFrame
+        };
+    }
+    if (count == 0) return;
+
+    if (count > 1) {
+        qsort(s_draw_order, (size_t)count, sizeof(SkiDrawSortItem), CompareDrawSortItems);
+    }
+
+    rlDrawRenderBatchActive();
+    rlSetCullFace(RL_CULL_FACE_FRONT);
+
+    uint32_t lastPoseModel = 0;
+    int lastAnim           = -999;
+    int lastFrame          = -999;
+    int lastSkinFlag       = -1;
+    float lastOutSway      = -1.0f;
+
+    for (int k = 0; k < count; k++) {
+        const SkiDrawSortItem *it = &s_draw_order[k];
+        const SkiEntity *e = &pool->slots[it->slot];
+        SkiModelAsset *asset = SkiAssetsGetModel(assets, e->model_id);
+        if (!asset) continue;
 
         if (fabsf(e->wind_sway - lastOutSway) > 1e-4f) {
             SkiShadersSetWindSway(shaders, e->wind_sway);
@@ -583,9 +751,20 @@ void SkiEntitiesDrawOutlinePass(const SkiEntityPool *pool, SkiAssetCache *assets
         float angleDeg;
         ComputeInterpolatedTransform(pool, e, &drawPos, &axis, &angleDeg);
 
-        if (useAnimatedModel) {
-            // Draw the CPU-skinned pose so outlines track moving limbs instead of rest T-pose
-            ApplyEntityAnimationPose(e, asset);
+        if (it->anim_frame >= 0) {
+            int useSkin = 0;
+            if (it->model_raw != lastPoseModel || it->anim_idx != lastAnim || it->anim_frame != lastFrame) {
+                useSkin = ApplyEntityAnimationPoseFast(asset, it->anim_idx, it->anim_frame) ? 1 : 0;
+                lastPoseModel = it->model_raw;
+                lastAnim      = it->anim_idx;
+                lastFrame     = it->anim_frame;
+            } else {
+                useSkin = ModelSupportsGpuSkinning(asset) ? 1 : 0;
+            }
+            if (useSkin != lastSkinFlag) {
+                SkiShadersSetUseSkinning(shaders, useSkin);
+                lastSkinFlag = useSkin;
+            }
             for (int m = 0; m < asset->model.materialCount; m++) {
                 asset->model.materials[m].shader = shaders->outline;
             }
@@ -594,14 +773,17 @@ void SkiEntitiesDrawOutlinePass(const SkiEntityPool *pool, SkiAssetCache *assets
                 asset->model.materials[m].shader = shaders->toon;
             }
         } else {
+            if (lastSkinFlag != 0) {
+                SkiShadersSetUseSkinning(shaders, 0);
+                lastSkinFlag = 0;
+            }
             asset->outline_model.materials[0].shader = shaders->outline;
             DrawModelEx(asset->outline_model, drawPos, axis, angleDeg, e->scale, e->tint);
         }
     }
 
-    if (batchStarted) {
-        rlDrawRenderBatchActive();
-        rlSetCullFace(RL_CULL_FACE_BACK);
-        SkiShadersSetWindSway(shaders, 0.0f);
-    }
+    rlDrawRenderBatchActive();
+    rlSetCullFace(RL_CULL_FACE_BACK);
+    SkiShadersSetWindSway(shaders, 0.0f);
+    SkiShadersSetUseSkinning(shaders, 0);
 }

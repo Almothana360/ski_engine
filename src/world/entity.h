@@ -85,6 +85,9 @@ typedef struct SkiEntityPool {
     int active_count;
     int highest_used_slot;         // Bounds iteration when pool is sparsely populated
 
+    Vector3 view_pos;              // Camera world position for outline distance culling
+    float outline_max_dist;        // >0 culls entity outlines beyond this distance (0 = unlimited)
+
     SkiEntityDestroyCallback on_destroy;
     void *on_destroy_user;
 } SkiEntityPool;
@@ -110,6 +113,8 @@ const SkiEntity *SkiEntitiesGetConst(const SkiEntityPool *pool, SkiEntityId id);
 // Transform interpolation helpers (eliminates 60 Hz physics vs 144 Hz display stutter)
 void SkiEntitiesSnapshotPrevTransforms(SkiEntityPool *pool);
 Vector3 SkiEntitiesGetRenderPosition(const SkiEntityPool *pool, SkiEntityId id);
+void SkiEntitiesSetViewPos(SkiEntityPool *pool, Vector3 view_pos);
+void SkiEntitiesSetOutlineMaxDist(SkiEntityPool *pool, float max_dist);
 
 // Convenience transform & appearance setters
 bool SkiEntitiesSetPosition(SkiEntityPool *pool, SkiEntityId id, Vector3 pos);

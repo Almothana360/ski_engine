@@ -1,7 +1,11 @@
 #version 330
 
+#define MAX_BONE_NUM 128
+
 in vec3 vertexPosition;
 in vec3 vertexNormal;
+in vec4 vertexBoneIds;
+in vec4 vertexBoneWeights;
 
 uniform mat4 mvp;
 uniform mat4 matModel;
@@ -9,11 +13,33 @@ uniform vec3 viewPos;
 uniform float outlineWidth;
 uniform float time;
 uniform float windSway;
+uniform int useSkinning;
+uniform mat4 boneMatrices[MAX_BONE_NUM];
 
 out vec3 fragPosition;
 
 void main() {
-    vec3 localPos = vertexPosition;
+    vec3 localPos  = vertexPosition;
+    vec3 localNorm = vertexNormal;
+
+    if (useSkinning == 1) {
+        int b0 = clamp(int(vertexBoneIds.x), 0, MAX_BONE_NUM - 1);
+        int b1 = clamp(int(vertexBoneIds.y), 0, MAX_BONE_NUM - 1);
+        int b2 = clamp(int(vertexBoneIds.z), 0, MAX_BONE_NUM - 1);
+        int b3 = clamp(int(vertexBoneIds.w), 0, MAX_BONE_NUM - 1);
+        vec4 w = vertexBoneWeights;
+        float wSum = w.x + w.y + w.z + w.w;
+        if (wSum > 0.0001) {
+            w /= wSum;
+            mat4 skinMat = w.x * boneMatrices[b0]
+                         + w.y * boneMatrices[b1]
+                         + w.z * boneMatrices[b2]
+                         + w.w * boneMatrices[b3];
+            localPos  = (skinMat * vec4(localPos, 1.0)).xyz;
+            localNorm = normalize(mat3(skinMat) * localNorm);
+        }
+    }
+
     if (windSway > 0.0001) {
         vec3 objOrigin = vec3(matModel[3][0], matModel[3][1], matModel[3][2]);
         float phase = objOrigin.x * 0.37 + objOrigin.z * 0.53;
@@ -29,10 +55,9 @@ void main() {
     fragPosition = worldPos.xyz;
 
     float dist = length(viewPos - worldPos.xyz);
-    // Taper outline thickness smoothly at high RTS zoom distances so armies stay crisp
-    float distFade = 1.0 - smoothstep(26.0, 68.0, dist);
-    float scale = outlineWidth * clamp(dist, 2.0, 28.0) * distFade;
-    vec3 extrudedPos = localPos + normalize(vertexNormal) * scale;
+    float distFade = 1.0 - smoothstep(26.0, 64.0, dist);
+    float scale = outlineWidth * clamp(dist, 2.0, 26.0) * distFade;
+    vec3 extrudedPos = localPos + normalize(localNorm) * scale;
 
     gl_Position = mvp * vec4(extrudedPos, 1.0);
 }
