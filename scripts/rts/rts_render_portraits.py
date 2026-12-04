@@ -11,9 +11,9 @@ if len(argv) < 1:
 ASSETS_DIR = os.path.abspath(argv[0])
 
 PORTRAITS = [
-    ("models/units/unit_swordsman.glb", "textures/portraits/raw_swordsman.png", 0.56, 28.0, 10.0, 2.35),
+    ("models/units/unit_swordsman.glb", "textures/portraits/raw_swordsman.png", 0.56, 28.0, 10.0, 2.30),
     ("models/units/unit_spearman.glb",  "textures/portraits/raw_spearman.png",  0.56, 26.0, 10.0, 2.40),
-    ("models/units/unit_archer.glb",    "textures/portraits/raw_archer.png",    0.56, 30.0, 10.0, 2.35),
+    ("models/units/unit_archer.glb",    "textures/portraits/raw_archer.png",    0.56, 30.0, 10.0, 2.30),
     ("models/units/unit_cavalry.glb",   "textures/portraits/raw_cavalry.png",   0.52, 42.0, 12.0, 2.55),
 ]
 
@@ -22,6 +22,8 @@ def get_bounds(meshes):
     bmin = Vector((1e9, 1e9, 1e9))
     bmax = Vector((-1e9, -1e9, -1e9))
     for obj in meshes:
+        if obj.type != "MESH" or len(obj.data.vertices) == 0:
+            continue
         for c in obj.bound_box:
             wc = obj.matrix_world @ Vector(c)
             bmin.x, bmin.y, bmin.z = min(bmin.x, wc.x), min(bmin.y, wc.y), min(bmin.z, wc.z)
@@ -38,8 +40,6 @@ def render_one(src_rel, dst_rel, focus_h_ratio, yaw_deg, pitch_deg, dist_mult):
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-
-    # Fast Workbench studio renderer with transparent film
     scene.render.engine = "BLENDER_WORKBENCH"
     scene.render.film_transparent = True
     scene.render.resolution_x = 256
@@ -73,7 +73,6 @@ def render_one(src_rel, dst_rel, focus_h_ratio, yaw_deg, pitch_deg, dist_mult):
         bmin.z + size.z * focus_h_ratio,
     ))
 
-    # Place camera in front of model (-Y in Blender glTF import) rotated by yaw_deg
     yaw = math.radians(yaw_deg)
     pitch = math.radians(pitch_deg)
     dist = max(1.2, radius * dist_mult)
