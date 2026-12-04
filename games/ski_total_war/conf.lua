@@ -1,0 +1,15 @@
+return {
+    title               = "Ski Total War",
+    window_width        = 1600,
+    window_height       = 900,
+    target_fps          = 144,
+    fixed_hz            = 60,
+    shadow_resolution   = 2048,
+    fullscreen          = false,
+    vsync               = false,
+    msaa_4x             = true,
+    resizable           = true,
+    show_fps            = true,
+    ui_reference_height = 720.0,
+    entry_script        = "main.lua",
+}

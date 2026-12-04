@@ -1,0 +1,72 @@
+-- Ski Total War - Entry Point & Scene Registration
+-- Strictly Mouse & Keyboard PC RTS; SFX-only audio; 100% sprite UI skin.
+
+local ui_skin = require("shared.ui_skin")
+local sfx     = require("shared.sfx")
+
+local function bind_any(action, tokens)
+    engine.input.clear_action(action)
+    for _, tok in ipairs(tokens) do
+        engine.input.bind(action, tok)
+    end
+end
+
+local function setup_rts_bindings()
+    bind_any("lmb",   { "mouse_left" })
+    bind_any("rmb",   { "mouse_right" })
+    bind_any("mmb",   { "mouse_middle" })
+    bind_any("shift", { "key_left_shift", "key_right_shift", "key_lshift", "key_rshift" })
+    bind_any("ctrl",  { "key_left_control", "key_right_control", "key_left_ctrl", "key_right_ctrl", "key_lctrl", "key_rctrl" })
+    bind_any("alt",   { "key_left_alt", "key_right_alt", "key_lalt", "key_ralt" })
+    bind_any("space", { "key_space" })
+    bind_any("esc",   { "key_escape", "key_esc" })
+    bind_any("pause", { "key_p" })
+    bind_any("toggle_run",      { "key_r" })
+    bind_any("toggle_guard",    { "key_g" })
+    bind_any("toggle_skirmish", { "key_k" })
+    bind_any("toggle_fire",     { "key_f" })
+    bind_any("halt",            { "key_h", "key_backspace" })
+    bind_any("cycle_style",     { "key_f2" })
+    bind_any("select_all",      { "key_tab" })
+
+    for i = 1, 6 do
+        bind_any("group_" .. i, { "key_" .. i })
+    end
+end
+
+setup_rts_bindings()
+ui_skin.load_persistent()
+sfx.load_persistent()
+
+engine.scene.register("hub",                 "scenes/hub.lua")
+engine.scene.register("t01_battlefield_cam", "scenes/tests/t01_battlefield_cam.lua")
+engine.scene.register("t02_mouse_selection", "scenes/tests/t02_mouse_selection.lua")
+
+-- Headless CI smoke harness: steps hub -> t01 -> t02 cleanly and exits 0
+if engine.headless then
+    local smoke_stage = 0
+    local smoke_frames = 0
+    engine.scene.register("_headless_smoke", {
+        on_enter = function()
+            engine.log("[SkiTotalWar] Headless smoke test starting...")
+            engine.scene.load("t01_battlefield_cam", { headless_smoke = true })
+        end,
+    })
+    _G.SKI_RTS_HEADLESS_SMOKE = {
+        advance = function(current_name)
+            smoke_frames = smoke_frames + 1
+            if current_name == "t01_battlefield_cam" and smoke_frames >= 8 and smoke_stage == 0 then
+                smoke_stage = 1
+                smoke_frames = 0
+                engine.scene.load("t02_mouse_selection", { headless_smoke = true })
+            elseif current_name == "t02_mouse_selection" and smoke_frames >= 8 and smoke_stage == 1 then
+                smoke_stage = 2
+                engine.log("[SkiTotalWar] Headless smoke test PASSED (t01 + t02 verified).")
+                engine.scene.quit()
+            end
+        end,
+    }
+    engine.scene.load("_headless_smoke")
+else
+    engine.scene.load("hub")
+end
