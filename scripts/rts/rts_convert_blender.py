@@ -500,7 +500,7 @@ def main():
         ("idle",   ["Idle_A", "Idle_B", "Idle"]),
         ("walk",   ["Walking_A", "Walking_B", "Walk"]),
         ("run",    ["Running_A", "Running_B", "Run"]),
-        ("attack", ["1H_Melee_Attack_Stab", "2H_Melee_Attack_Stab", "2H_Melee_Attack_Chop", "1H_Melee_Attack_Chop"]),
+        ("attack", ["Melee_1H_Attack_Stab", "Melee_2H_Attack_Chop", "Melee_2H_Attack_Slice", "Melee_1H_Attack_Chop"]),
         ("block",  ["Blocking", "Block", "Idle_Combat"]),
         ("hit",    ["Hit_A", "Hit_B"]),
         ("death",  ["Death_A", "Death_B", "Death"]),
