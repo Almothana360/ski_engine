@@ -18,9 +18,6 @@ DST_ASSETS = os.path.join(GAME_ROOT, "assets")
 DRY_RUN = "--dry-run" in argv
 
 
-# -----------------------------------------------------------------------------
-# Dynamic Path Resolution (handles Unicode dashes & nested unzip folders safely)
-# -----------------------------------------------------------------------------
 def find_dir_by_tokens(roots, tokens):
     lower_tokens = [t.lower() for t in tokens]
     for root in roots:
@@ -76,9 +73,6 @@ def pick_rts_building(rts_dir, keyword_groups):
     return None
 
 
-# -----------------------------------------------------------------------------
-# Scene & Rigging Helpers (Raylib 5.5 single-armature skinned glTF safe)
-# -----------------------------------------------------------------------------
 def clear_scene():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.render.fps = 30
@@ -113,6 +107,8 @@ def get_meshes_world_bounds(meshes):
     min_v = Vector((1e9, 1e9, 1e9))
     max_v = Vector((-1e9, -1e9, -1e9))
     for obj in meshes:
+        if obj.type != "MESH" or len(obj.data.vertices) == 0:
+            continue
         for corner in obj.bound_box:
             wc = obj.matrix_world @ Vector(corner)
             min_v.x = min(min_v.x, wc.x)
@@ -131,22 +127,61 @@ def apply_transform(obj):
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
 
-def bind_meshes_rigidly_to_bone(meshes, armature, bone_name):
+def bind_world_meshes_to_armature_bone(meshes, armature, bone_name):
+    """Transforms world-space meshes into armature-local space (zero double-transform) and skins rigidly to bone_name."""
+    arm_inv = armature.matrix_world.inverted()
     for obj in meshes:
         if obj.type != "MESH":
             continue
+        to_arm_local = arm_inv @ obj.matrix_world
         obj.parent = None
-        apply_transform(obj)
+        obj.matrix_world = Matrix.Identity(4)
+        obj.data.transform(to_arm_local)
+        obj.data.update()
+
         obj.modifiers.clear()
         obj.vertex_groups.clear()
         vg = obj.vertex_groups.new(name=bone_name)
-        vert_indices = [v.index for v in obj.data.vertices]
-        if vert_indices:
-            vg.add(vert_indices, 1.0, "REPLACE")
+        verts = [v.index for v in obj.data.vertices]
+        if verts:
+            vg.add(verts, 1.0, "REPLACE")
+
         obj.parent = armature
         obj.parent_type = "OBJECT"
+        obj.matrix_parent_inverse = Matrix.Identity(4)
+        obj.location = (0.0, 0.0, 0.0)
+        obj.rotation_euler = (0.0, 0.0, 0.0)
+        obj.scale = (1.0, 1.0, 1.0)
+
         mod = obj.modifiers.new(name="Armature", type="ARMATURE")
         mod.object = armature
+
+
+def import_clean_prop_meshes(prop_path):
+    before_objs = set(bpy.data.objects)
+    before_acts = set(bpy.data.actions)
+    import_gltf(prop_path)
+
+    new_objs = [o for o in bpy.data.objects if o not in before_objs]
+    for a in list(bpy.data.actions):
+        if a not in before_acts:
+            bpy.data.actions.remove(a)
+
+    meshes = [o for o in new_objs if o.type == "MESH"]
+    non_meshes = [o for o in new_objs if o.type != "MESH"]
+    for m in meshes:
+        mw = m.matrix_world.copy()
+        m.parent = None
+        m.matrix_world = mw
+    for o in non_meshes:
+        bpy.data.objects.remove(o, do_unlink=True)
+    return meshes
+
+
+def get_unscaled_bone_world_matrix(armature, bone):
+    bone_world = armature.matrix_world @ bone.matrix_local
+    loc, rot, _ = bone_world.decompose()
+    return Matrix.Translation(loc) @ rot.to_matrix().to_4x4()
 
 
 def attach_prop_to_bone(prop_path, armature, bone_candidates,
@@ -160,57 +195,110 @@ def attach_prop_to_bone(prop_path, armature, bone_candidates,
     if bone is None:
         return []
 
-    before_objs = set(bpy.data.objects)
-    before_acts = set(bpy.data.actions)
-    import_gltf(prop_path)
+    new_meshes = import_clean_prop_meshes(prop_path)
+    if not new_meshes:
+        return []
 
-    new_objs = [o for o in bpy.data.objects if o not in before_objs]
-    for a in list(bpy.data.actions):
-        if a not in before_acts:
-            bpy.data.actions.remove(a)
-
-    new_meshes = [o for o in new_objs if o.type == "MESH"]
-    non_meshes = [o for o in new_objs if o.type != "MESH"]
-
-    # Detach meshes while preserving their local hierarchy transform
-    for m in new_meshes:
-        mw = m.matrix_world.copy()
-        m.parent = None
-        m.matrix_world = mw
-    for o in non_meshes:
-        bpy.data.objects.remove(o, do_unlink=True)
-
-    bone_world = armature.matrix_world @ bone.matrix_local
+    bone_w = get_unscaled_bone_world_matrix(armature, bone)
+    off_m = Matrix.Translation(Vector(local_offset))
     rot_m = Euler([math.radians(a) for a in local_rot_deg], "XYZ").to_matrix().to_4x4()
     scl_m = Matrix.Diagonal((local_scale[0], local_scale[1], local_scale[2], 1.0))
-    off_m = Matrix.Translation(Vector(local_offset))
-    target_mat = bone_world @ off_m @ rot_m @ scl_m
+    target_mat = bone_w @ off_m @ rot_m @ scl_m
 
     for m in new_meshes:
         m.matrix_world = target_mat @ m.matrix_world
 
-    bind_meshes_rigidly_to_bone(new_meshes, armature, bone.name)
+    bind_world_meshes_to_armature_bone(new_meshes, armature, bone.name)
     return new_meshes
 
 
 def kitbash_spear_to_bone(staff_path, blade_path, armature, bone_candidates):
-    """Combines KayKit staff + dagger blade into a crisp polearm bound to the hand bone."""
-    attach_prop_to_bone(
-        staff_path, armature, bone_candidates,
-        local_offset=(0.0, 0.15, 0.0),
-        local_rot_deg=(0.0, 0.0, 0.0),
-        local_scale=(0.85, 1.25, 0.85),
-    )
-    attach_prop_to_bone(
-        blade_path, armature, bone_candidates,
-        local_offset=(0.0, 1.55, 0.0),
-        local_rot_deg=(0.0, 0.0, 0.0),
-        local_scale=(1.10, 1.35, 1.10),
-    )
+    """Builds a spear along the staff's natural longest axis and drops it cleanly into handslot.r."""
+    if not staff_path or not os.path.isfile(staff_path):
+        return []
+    bone = find_bone(armature, bone_candidates)
+    if bone is None:
+        return []
+
+    staff_meshes = import_clean_prop_meshes(staff_path)
+    if not staff_meshes:
+        return []
+
+    s_min, s_max = get_meshes_world_bounds(staff_meshes)
+    s_size = s_max - s_min
+    # Detect which axis the staff length runs along (0=X, 1=Y, 2=Z)
+    axis = 2
+    if s_size.y >= s_size.x and s_size.y >= s_size.z:
+        axis = 1
+    elif s_size.x >= s_size.y and s_size.x >= s_size.z:
+        axis = 0
+
+    # Place hand grip 32% along the shaft and stretch shaft 1.18x along its length
+    sc = [0.80, 0.80, 0.80]
+    sc[axis] = 1.18
+    origin_shift = Vector((
+        -0.5 * (s_min.x + s_max.x),
+        -0.5 * (s_min.y + s_max.y),
+        -0.5 * (s_min.z + s_max.z),
+    ))
+    origin_shift[axis] = -(s_min[axis] + s_size[axis] * 0.32)
+
+    staff_xf = Matrix.Diagonal((sc[0], sc[1], sc[2], 1.0)) @ Matrix.Translation(origin_shift)
+    for m in staff_meshes:
+        m.matrix_world = staff_xf @ m.matrix_world
+
+    t_min, t_max = get_meshes_world_bounds(staff_meshes)
+    combined = list(staff_meshes)
+
+    if blade_path and os.path.isfile(blade_path):
+        blade_meshes = import_clean_prop_meshes(blade_path)
+        if blade_meshes:
+            b_min, b_max = get_meshes_world_bounds(blade_meshes)
+            b_size = b_max - b_min
+            b_axis = 2
+            if b_size.y >= b_size.x and b_size.y >= b_size.z:
+                b_axis = 1
+            elif b_size.x >= b_size.y and b_size.x >= b_size.z:
+                b_axis = 0
+
+            # Center blade hilt at origin
+            b_shift = Vector((
+                -0.5 * (b_min.x + b_max.x),
+                -0.5 * (b_min.y + b_max.y),
+                -0.5 * (b_min.z + b_max.z),
+            ))
+            b_shift[b_axis] = -b_min[b_axis]
+
+            # Rotate blade if its length axis differs from staff's length axis
+            align_rot = Matrix.Identity(4)
+            if b_axis != axis:
+                if b_axis == 2 and axis == 1:
+                    align_rot = Euler((math.radians(-90.0), 0.0, 0.0), "XYZ").to_matrix().to_4x4()
+                elif b_axis == 1 and axis == 2:
+                    align_rot = Euler((math.radians(90.0), 0.0, 0.0), "XYZ").to_matrix().to_4x4()
+
+            tip_pos = Vector((0.0, 0.0, 0.0))
+            tip_pos[axis] = t_max[axis] - 0.12
+            blade_xf = (
+                Matrix.Translation(tip_pos)
+                @ align_rot
+                @ Matrix.Diagonal((1.08, 1.08, 1.25, 1.0))
+                @ Matrix.Translation(b_shift)
+            )
+            for m in blade_meshes:
+                m.matrix_world = blade_xf @ m.matrix_world
+            combined.extend(blade_meshes)
+
+    # Drop combined spear directly onto KayKit handslot.r (matching staff's native hand orientation)
+    bone_w = get_unscaled_bone_world_matrix(armature, bone)
+    for m in combined:
+        m.matrix_world = bone_w @ m.matrix_world
+
+    bind_world_meshes_to_armature_bone(combined, armature, bone.name)
+    return combined
 
 
 def mount_knight_on_horse(horse_arm, horse_meshes, knight_path, sword_path, shield_path):
-    """Bakes KayKit Knight + weapon/shield into the Horse armature's saddle bone (single skin)."""
     h_min, h_max = get_meshes_world_bounds(horse_meshes)
     h_height = max(0.5, h_max.z - h_min.z)
     h_center_x = 0.5 * (h_min.x + h_max.x)
@@ -227,20 +315,12 @@ def mount_knight_on_horse(horse_arm, horse_meshes, knight_path, sword_path, shie
 
     knight_arm = find_armature(knight_objs)
     if knight_arm:
-        # Attach sword & shield to Knight in rest pose before baking rider into static saddle pose
-        attach_prop_to_bone(
-            sword_path, knight_arm, ["handslot.r", "hand.r", "RightHand"],
-            local_offset=(0.0, 0.0, 0.0), local_rot_deg=(0.0, 0.0, 0.0), local_scale=(1.15, 1.35, 1.15)
-        )
-        attach_prop_to_bone(
-            shield_path, knight_arm, ["handslot.l", "hand.l", "LeftHand"],
-            local_offset=(0.0, 0.0, 0.0), local_rot_deg=(0.0, 0.0, 0.0), local_scale=(1.0, 1.0, 1.0)
-        )
+        attach_prop_to_bone(sword_path, knight_arm, ["handslot.r", "hand.r"], local_scale=(1.05, 1.15, 1.05))
+        attach_prop_to_bone(shield_path, knight_arm, ["handslot.l", "hand.l"], local_scale=(0.95, 0.95, 0.95))
 
     rider_meshes = [o for o in bpy.data.objects if o not in before_objs and o.type == "MESH"]
     rider_other = [o for o in bpy.data.objects if o not in before_objs and o.type != "MESH"]
 
-    # Bake rider geometry from current evaluated pose so it detaches cleanly from Knight armature
     deps = bpy.context.evaluated_depsgraph_get()
     baked_meshes = []
     for m in rider_meshes:
@@ -264,9 +344,8 @@ def mount_knight_on_horse(horse_arm, horse_meshes, knight_path, sword_path, shie
     k_center_x = 0.5 * (k_min.x + k_max.x)
     k_center_y = 0.5 * (k_min.y + k_max.y)
 
-    # Scale rider proportionally to the Quaternius horse and seat hips on saddle
-    scale_factor = (h_height * 0.84) / k_height
-    saddle_z = h_min.z + h_height * 0.44
+    scale_factor = (h_height * 0.80) / k_height
+    saddle_z = h_min.z + h_height * 0.43
     saddle_y = h_center_y + (h_max.y - h_min.y) * 0.03
 
     shift_to_origin = Matrix.Translation(Vector((-k_center_x, -k_center_y, -k_min.z)))
@@ -279,8 +358,101 @@ def mount_knight_on_horse(horse_arm, horse_meshes, knight_path, sword_path, shie
 
     saddle_bone = find_bone(horse_arm, ["Spine2", "Spine1", "Spine", "Body", "Torso", "Chest", "Root"])
     if saddle_bone:
-        bind_meshes_rigidly_to_bone(baked_meshes, horse_arm, saddle_bone.name)
+        bind_world_meshes_to_armature_bone(baked_meshes, horse_arm, saddle_bone.name)
         print(f"    [MOUNT] Mounted Knight onto horse bone '{saddle_bone.name}' (scale={scale_factor:.2f})")
+
+
+def get_material_tex_key(mat):
+    if not mat or not mat.use_nodes or not mat.node_tree:
+        return None
+    for node in mat.node_tree.nodes:
+        if node.type == "TEX_IMAGE" and node.image is not None:
+            raw = node.image.filepath or node.image.name
+            base = os.path.basename(raw).lower()
+            # Strip Blender numeric suffix like knight_texture.png.001
+            if ".png." in base:
+                base = base.split(".png.")[0] + ".png"
+            elif ".jpg." in base:
+                base = base.split(".jpg.")[0] + ".jpg"
+            return base
+    return None
+
+
+def deduplicate_materials_by_texture(meshes):
+    """Shares a single material whenever character & weapon meshes use the same texture atlas."""
+    tex_to_mat = {}
+    for m in meshes:
+        for slot in m.material_slots:
+            mat = slot.material
+            if not mat:
+                continue
+            key = get_material_tex_key(mat)
+            if not key:
+                continue
+            if key in tex_to_mat:
+                slot.material = tex_to_mat[key]
+            else:
+                tex_to_mat[key] = mat
+
+
+def merge_unit_into_single_skinned_mesh(armature):
+    """
+    Converts any bone-parented sub-parts (helmets, capes) to rigid skin weights, normalizes UV
+    channel names, deduplicates materials, and joins all meshes into 1 single skinned mesh.
+    Cuts Raylib draw calls & bone matrix uploads per soldier by 6x-10x!
+    """
+    if bpy.context.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    if not meshes:
+        return 0, 0
+
+    arm_inv = armature.matrix_world.inverted()
+    for m in meshes:
+        # 1. Convert bone-parented accessories (helmets, shields, capes) into vertex-group skinning
+        if m.parent == armature and m.parent_type == "BONE" and m.parent_bone:
+            bind_world_meshes_to_armature_bone([m], armature, m.parent_bone)
+        else:
+            # 2. Normalize existing skinned meshes into clean armature-local space
+            rel_mat = arm_inv @ m.matrix_world
+            is_ident = all(abs(rel_mat[r][c] - (1.0 if r == c else 0.0)) < 1e-4 for r in range(4) for c in range(4))
+            if not is_ident:
+                m.parent = None
+                m.matrix_world = Matrix.Identity(4)
+                m.data.transform(rel_mat)
+                m.data.update()
+            m.parent = armature
+            m.parent_type = "OBJECT"
+            m.matrix_parent_inverse = Matrix.Identity(4)
+            m.location = (0.0, 0.0, 0.0)
+            m.rotation_euler = (0.0, 0.0, 0.0)
+            m.scale = (1.0, 1.0, 1.0)
+            if not any(mod.type == "ARMATURE" for mod in m.modifiers):
+                mod = m.modifiers.new(name="Armature", type="ARMATURE")
+                mod.object = armature
+
+        # 3. Ensure consistent UV layer name so joining never splits UVs
+        if len(m.data.uv_layers) > 0:
+            m.data.uv_layers[0].name = "UVMap"
+
+    deduplicate_materials_by_texture(meshes)
+
+    if len(meshes) > 1:
+        bpy.ops.object.select_all(action="DESELECT")
+        for m in meshes:
+            m.select_set(True)
+        bpy.context.view_layer.objects.active = meshes[0]
+        bpy.ops.object.join()
+
+    merged = bpy.context.view_layer.objects.active
+    if merged and merged.type == "MESH":
+        merged.modifiers.clear()
+        mod = merged.modifiers.new(name="Armature", type="ARMATURE")
+        mod.object = armature
+        mat_count = len(merged.data.materials)
+        return 1, mat_count
+    return len([o for o in bpy.data.objects if o.type == "MESH"]), 0
 
 
 def center_or_ground_static(center_origin=False, scale_mult=1.0):
@@ -309,11 +481,55 @@ def center_or_ground_static(center_origin=False, scale_mult=1.0):
         apply_transform(m)
 
 
+def build_grounded_banner_with_pole():
+    """Mounts a KayKit wall-banner onto a grounded wooden flagpole + crossbar (z=0 at ground)."""
+    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    if not meshes:
+        return
+    for o in meshes:
+        mw = o.matrix_world.copy()
+        o.parent = None
+        o.matrix_world = mw
+    for o in list(bpy.data.objects):
+        if o.type != "MESH":
+            bpy.data.objects.remove(o, do_unlink=True)
+
+    bmin, bmax = get_meshes_world_bounds(meshes)
+    cx = 0.5 * (bmin.x + bmax.x)
+    cy = 0.5 * (bmin.y + bmax.y)
+    banner_h = max(0.5, bmax.z - bmin.z)
+    banner_w = max(0.4, max(bmax.x - bmin.x, bmax.y - bmin.y))
+
+    cloth_lift = 1.35
+    shift = Matrix.Translation(Vector((-cx, -cy, cloth_lift - bmin.z)))
+    for m in meshes:
+        m.matrix_world = shift @ m.matrix_world
+        apply_transform(m)
+
+    pole_top = cloth_lift + banner_h + 0.25
+    wood_mat = bpy.data.materials.new(name="BannerPoleWood")
+    wood_mat.use_nodes = True
+    bsdf = wood_mat.node_tree.nodes.get("Principled BSDF")
+    if bsdf:
+        bsdf.inputs["Base Color"].default_value = (0.24, 0.16, 0.09, 1.0)
+        bsdf.inputs["Roughness"].default_value = 0.85
+
+    bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=0.055, depth=pole_top, location=(0.0, 0.0, pole_top * 0.5))
+    pole = bpy.context.active_object
+    pole.data.materials.append(wood_mat)
+    apply_transform(pole)
+
+    bpy.ops.mesh.primitive_cylinder_add(
+        vertices=8, radius=0.04, depth=banner_w + 0.30,
+        location=(0.0, 0.0, cloth_lift + banner_h - 0.05),
+        rotation=(0.0, math.radians(90.0), 0.0),
+    )
+    bar = bpy.context.active_object
+    bar.data.materials.append(wood_mat)
+    apply_transform(bar)
+
+
 def select_semantic_actions(armature, semantic_specs):
-    """
-    Matches actions to semantic RTS clip names (idle, walk, run, attack, block, hit, death)
-    in deterministic index order (0, 1, 2, ...). Returns dict of clip metadata.
-    """
     all_actions = list(bpy.data.actions)
     chosen = []
     clip_map = {}
@@ -322,7 +538,6 @@ def select_semantic_actions(armature, semantic_specs):
         match = None
         for pat in patterns:
             p_low = pat.lower()
-            # Prefer exact match first, then substring match
             match = next((a for a in all_actions if a.name.lower() == p_low and a not in chosen), None)
             if match is None:
                 match = next((a for a in all_actions if p_low in a.name.lower() and a not in chosen), None)
@@ -333,22 +548,13 @@ def select_semantic_actions(armature, semantic_specs):
             chosen.append(match)
             f0, f1 = match.frame_range
             frame_count = max(1, int(round(f1 - f0)) + 1)
-            clip_map[slot_name] = {
-                "index": idx,
-                "frames": frame_count,
-                "source": match.name,
-            }
+            clip_map[slot_name] = {"index": idx, "frames": frame_count, "source": match.name}
 
-    # Fallback if nothing matched at all
     if not chosen and all_actions:
         for idx, act in enumerate(sorted(all_actions, key=lambda a: a.name)[:6]):
             chosen.append(act)
             f0, f1 = act.frame_range
-            clip_map[f"clip_{idx}"] = {
-                "index": idx,
-                "frames": max(1, int(round(f1 - f0)) + 1),
-                "source": act.name,
-            }
+            clip_map[f"clip_{idx}"] = {"index": idx, "frames": max(1, int(round(f1 - f0)) + 1), "source": act.name}
 
     for a in list(bpy.data.actions):
         if a not in chosen:
@@ -369,7 +575,6 @@ def select_semantic_actions(armature, semantic_specs):
     if chosen:
         armature.animation_data.action = chosen[0]
 
-    # Fill safe alias fallbacks so Lua never indexes nil
     if "idle" in clip_map:
         for fallback_slot in ("walk", "run", "attack", "block", "hit", "death"):
             if fallback_slot not in clip_map:
@@ -426,9 +631,7 @@ def write_anim_clips_lua(anim_registry):
         for slot in ("idle", "walk", "run", "attack", "block", "hit", "death"):
             if slot in clips:
                 c = clips[slot]
-                lines.append(
-                    f'    {slot:<6} = {c["index"]}, -- {c["source"]} ({c["frames"]} frames)'
-                )
+                lines.append(f'    {slot:<6} = {c["index"]}, -- {c["source"]} ({c["frames"]} frames)')
         lines.append("    frames = {")
         for slot in ("idle", "walk", "run", "attack", "block", "hit", "death"):
             if slot in clips:
@@ -443,9 +646,6 @@ def write_anim_clips_lua(anim_registry):
     print(f"  [WRITE] shared/anim_clips.lua ({len(anim_registry)} archetypes)")
 
 
-# -----------------------------------------------------------------------------
-# Main Conversion Pipeline
-# -----------------------------------------------------------------------------
 def main():
     roots = [RTS_SRC, ART_SRC]
     print("\n[RTS Blender Converter] Resolving source asset packs...")
@@ -457,42 +657,39 @@ def main():
     kaykit_anims = []
     if kaykit_anim_dir:
         for fn in (
-                "Rig_Medium_General.glb",
-                "Rig_Medium_MovementBasic.glb",
-                "Rig_Medium_MovementAdvanced.glb",
-                "Rig_Medium_CombatMelee.glb",
-                "Rig_Medium_CombatRanged.glb",
+            "Rig_Medium_General.glb",
+            "Rig_Medium_MovementBasic.glb",
+            "Rig_Medium_MovementAdvanced.glb",
+            "Rig_Medium_CombatMelee.glb",
+            "Rig_Medium_CombatRanged.glb",
         ):
             p = os.path.join(kaykit_anim_dir, fn)
             if os.path.isfile(p):
                 kaykit_anims.append(p)
-    print(f"  KayKit anim packs found: {len(kaykit_anims)}")
 
-    # Character & Weapon sources
     knight_glb    = find_file(roots, ["kaykit_adventurers/Characters/gltf/Knight.glb"], ["characters", "knight.glb"])
     barbarian_glb = find_file(roots, ["kaykit_adventurers/Characters/gltf/Barbarian.glb"], ["characters", "barbarian.glb"])
     ranger_glb    = find_file(roots, ["kaykit_adventurers/Characters/gltf/Ranger.glb"], ["characters", "ranger.glb"])
 
-    sword_1h   = find_file(roots, ["kaykit_adventurers/Assets/gltf/sword_1handed.gltf"], ["sword_1handed.gltf"])
-    sword_2h   = find_file(roots, ["kaykit_adventurers/Assets/gltf/sword_2handed_color.gltf"], ["sword_2handed_color.gltf"])
-    shield_sq  = find_file(roots, ["kaykit_adventurers/Assets/gltf/shield_badge_color.gltf"], ["shield_badge_color.gltf"])
-    shield_rd  = find_file(roots, ["kaykit_adventurers/Assets/gltf/shield_round_color.gltf"], ["shield_round_color.gltf"])
-    staff_gltf = find_file(roots, ["kaykit_adventurers/Assets/gltf/staff.gltf"], ["kaykit_adventurers", "staff.gltf"])
+    sword_1h    = find_file(roots, ["kaykit_adventurers/Assets/gltf/sword_1handed.gltf"], ["sword_1handed.gltf"])
+    sword_2h    = find_file(roots, ["kaykit_adventurers/Assets/gltf/sword_2handed_color.gltf"], ["sword_2handed_color.gltf"])
+    shield_sq   = find_file(roots, ["kaykit_adventurers/Assets/gltf/shield_badge_color.gltf"], ["shield_badge_color.gltf"])
+    shield_rd   = find_file(roots, ["kaykit_adventurers/Assets/gltf/shield_round_color.gltf"], ["shield_round_color.gltf"])
+    staff_gltf  = find_file(roots, ["kaykit_adventurers/Assets/gltf/staff.gltf"], ["kaykit_adventurers", "staff.gltf"])
     dagger_gltf = find_file(roots, ["kaykit_adventurers/Assets/gltf/dagger.gltf"], ["kaykit_adventurers", "dagger.gltf"])
-    bow_gltf   = find_file(roots, ["kaykit_adventurers/Assets/gltf/bow_withString.gltf"], ["bow_withstring.gltf"])
+    bow_gltf    = find_file(roots, ["kaykit_adventurers/Assets/gltf/bow_withString.gltf"], ["bow_withstring.gltf"])
     quiver_gltf = find_file(roots, ["kaykit_adventurers/Assets/gltf/quiver.gltf"], ["kaykit_adventurers", "quiver.gltf"])
-    arrow_gltf = find_file(roots, ["kaykit_adventurers/Assets/gltf/arrow_bow.gltf"], ["arrow_bow.gltf"])
+    arrow_gltf  = find_file(roots, ["kaykit_adventurers/Assets/gltf/arrow_bow.gltf"], ["arrow_bow.gltf"])
 
-    horse_gltf = find_file(roots, filename_tokens=["ultimate animated animal pack", "gltf", "horse.gltf"])
+    horse_gltf       = find_file(roots, filename_tokens=["ultimate animated animal pack", "gltf", "horse.gltf"])
     horse_white_gltf = find_file(roots, filename_tokens=["ultimate animated animal pack", "gltf", "horse_white.gltf"])
 
-    # Semantic animation matching rules
     MELEE_1H_CLIPS = [
         ("idle",   ["Idle_A", "Idle_B", "Idle"]),
         ("walk",   ["Walking_A", "Walking_B", "Walk"]),
         ("run",    ["Running_A", "Running_B", "Run"]),
-        ("attack", ["1H_Melee_Attack_Slice_Horizontal", "1H_Melee_Attack_Slice_Diagonal", "1H_Melee_Attack_Chop", "Melee_1H_Attack"]),
-        ("block",  ["Blocking", "Block", "1H_Melee_Block", "Idle_Combat"]),
+        ("attack", ["Melee_1H_Attack_Chop", "Melee_1H_Attack_Slice_Diagonal", "Melee_1H_Attack_Slice_Horizontal", "Melee_1H_Attack"]),
+        ("block",  ["Melee_Blocking", "Blocking", "Block"]),
         ("hit",    ["Hit_A", "Hit_B"]),
         ("death",  ["Death_A", "Death_B", "Death"]),
     ]
@@ -501,7 +698,7 @@ def main():
         ("walk",   ["Walking_A", "Walking_B", "Walk"]),
         ("run",    ["Running_A", "Running_B", "Run"]),
         ("attack", ["Melee_1H_Attack_Stab", "Melee_2H_Attack_Chop", "Melee_2H_Attack_Slice", "Melee_1H_Attack_Chop"]),
-        ("block",  ["Blocking", "Block", "Idle_Combat"]),
+        ("block",  ["Melee_Blocking", "Blocking", "Block"]),
         ("hit",    ["Hit_A", "Hit_B"]),
         ("death",  ["Death_A", "Death_B", "Death"]),
     ]
@@ -509,8 +706,8 @@ def main():
         ("idle",   ["Idle_A", "Idle_B", "Idle"]),
         ("walk",   ["Walking_A", "Walking_B", "Walk"]),
         ("run",    ["Running_A", "Running_B", "Run"]),
-        ("attack", ["Ranged_Bow_Release", "Ranged_Bow_Draw_Up", "Ranged_Bow_Draw", "Bow_Shoot", "Throw"]),
-        ("block",  ["Ranged_Bow_Aiming_Idle", "Idle_Combat", "Idle_B"]),
+        ("attack", ["Ranged_Bow_Release", "Ranged_Bow_Draw_Up", "Ranged_Bow_Draw", "Throw"]),
+        ("block",  ["Ranged_Bow_Aiming_Idle", "Idle_B"]),
         ("hit",    ["Hit_A", "Hit_B"]),
         ("death",  ["Death_A", "Death_B", "Death"]),
     ]
@@ -520,16 +717,11 @@ def main():
         ("run",    ["Gallop", "Canter", "Run"]),
         ("attack", ["Attack_Headbutt", "Attack_Kick", "Gallop_Jump", "Attack"]),
         ("block",  ["Idle_2", "Idle"]),
-        ("hit",    ["Idle_HitReact_Left", "Idle_HitReact", "Hit"]),
+        ("hit",    ["Idle_HitReact", "Hit"]),
         ("death",  ["Death"]),
     ]
 
-    # RTS Settlements & Scenery discovery
     rts_dir = find_dir_by_tokens(roots, ["ultimate fantasy rts", "gltf"])
-    if rts_dir:
-        all_rts_gltfs = sorted(f for f in os.listdir(rts_dir) if f.lower().endswith(".gltf"))
-        print(f"  Ultimate Fantasy RTS glTFs found: {len(all_rts_gltfs)} (last 10: {all_rts_gltfs[-10:]})")
-
     cap_src  = pick_rts_building(rts_dir, [["towncenter", "secondage", "level3"], ["towncenter", "level3"], ["castle"], ["barracks", "secondage", "level3"]])
     fort_src = pick_rts_building(rts_dir, [["watchtower", "secondage", "level3"], ["tower", "secondage", "level3"], ["tower"], ["barracks", "secondage", "level2"]])
     town_src = pick_rts_building(rts_dir, [["market", "secondage", "level3"], ["houses_secondage_1_level3"], ["houses", "secondage"]])
@@ -555,72 +747,34 @@ def main():
             return os.path.join(dung_dir, name)
         return None
 
-    # -------------------------------------------------------------------------
-    # A. Animated Units (4 archetypes + white cavalry variant)
-    # -------------------------------------------------------------------------
+    # A. Animated Units (single merged skinned mesh per archetype!)
     anim_registry = {}
-
     UNIT_JOBS = [
-        {
-            "key": "swordsman",
-            "src": knight_glb,
-            "dst": "models/units/unit_swordsman.glb",
-            "merge_anims": kaykit_anims,
-            "clips": MELEE_1H_CLIPS,
-            "gear": "swordsman",
-        },
-        {
-            "key": "spearman",
-            "src": barbarian_glb,
-            "dst": "models/units/unit_spearman.glb",
-            "merge_anims": kaykit_anims,
-            "clips": SPEAR_CLIPS,
-            "gear": "spearman",
-        },
-        {
-            "key": "archer",
-            "src": ranger_glb,
-            "dst": "models/units/unit_archer.glb",
-            "merge_anims": kaykit_anims,
-            "clips": ARCHER_CLIPS,
-            "gear": "archer",
-        },
-        {
-            "key": "cavalry",
-            "src": horse_gltf,
-            "dst": "models/units/unit_cavalry.glb",
-            "merge_anims": [],
-            "clips": HORSE_CLIPS,
-            "gear": "cavalry",
-        },
+        {"key": "swordsman", "src": knight_glb,    "dst": "models/units/unit_swordsman.glb", "merge_anims": kaykit_anims, "clips": MELEE_1H_CLIPS, "gear": "swordsman"},
+        {"key": "spearman",  "src": barbarian_glb, "dst": "models/units/unit_spearman.glb",  "merge_anims": kaykit_anims, "clips": SPEAR_CLIPS,    "gear": "spearman"},
+        {"key": "archer",    "src": ranger_glb,    "dst": "models/units/unit_archer.glb",    "merge_anims": kaykit_anims, "clips": ARCHER_CLIPS,   "gear": "archer"},
+        {"key": "cavalry",   "src": horse_gltf,    "dst": "models/units/unit_cavalry.glb",   "merge_anims": [],           "clips": HORSE_CLIPS,    "gear": "cavalry"},
     ]
-
     if horse_white_gltf:
-        UNIT_JOBS.append({
-            "key": "cavalry_white",
-            "src": horse_white_gltf,
-            "dst": "models/units/unit_cavalry_white.glb",
-            "merge_anims": [],
-            "clips": HORSE_CLIPS,
-            "gear": "cavalry",
-        })
+        UNIT_JOBS.append({"key": "cavalry_white", "src": horse_white_gltf, "dst": "models/units/unit_cavalry_white.glb", "merge_anims": [], "clips": HORSE_CLIPS, "gear": "cavalry"})
 
     for job in UNIT_JOBS:
         src = job["src"]
         dst_rel = job["dst"]
         dst_abs = os.path.join(DST_ASSETS, dst_rel)
         if not src or not os.path.isfile(src):
-            print(f"  [MISSING UNIT] {job['key']} (src={src})")
+            print(f"  [MISSING UNIT] {job['key']}")
             continue
-
         if DRY_RUN:
-            print(f"  [DRY-RUN UNIT] {job['key']}: {os.path.basename(src)} -> {dst_rel}")
+            print(f"  [DRY-RUN UNIT] {job['key']} -> {dst_rel}")
             continue
 
         clear_scene()
         import_gltf(src)
         arm = find_armature()
         base_meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+        orig_mesh_count = len(base_meshes)
+        c_min, c_max = get_meshes_world_bounds(base_meshes)
 
         if job["merge_anims"] and arm:
             char_objs = set(bpy.data.objects)
@@ -630,7 +784,6 @@ def main():
                 if obj not in char_objs:
                     bpy.data.objects.remove(obj, do_unlink=True)
 
-        # Attach archetype weapons/shields rigidly skinned to rest-pose bones
         if arm:
             gear = job["gear"]
             if gear == "swordsman":
@@ -643,69 +796,72 @@ def main():
                 attach_prop_to_bone(bow_gltf, arm, ["handslot.l", "hand.l"])
                 attach_prop_to_bone(
                     quiver_gltf, arm, ["chest", "spine.002", "spine"],
-                    local_offset=(0.10, 0.05, -0.22),
-                    local_rot_deg=(0.0, 0.0, 18.0),
-                    local_scale=(0.90, 0.90, 0.90),
+                    local_offset=(0.08, 0.05, -0.22),
+                    local_rot_deg=(0.0, 0.0, 16.0),
+                    local_scale=(0.88, 0.88, 0.88),
                 )
             elif gear == "cavalry" and knight_glb:
                 mount_knight_on_horse(arm, base_meshes, knight_glb, sword_2h or sword_1h, shield_sq)
 
+            m_cnt, mat_cnt = merge_unit_into_single_skinned_mesh(arm)
+            all_now = [o for o in bpy.data.objects if o.type == "MESH"]
+            f_min, f_max = get_meshes_world_bounds(all_now)
+
             clip_map = select_semantic_actions(arm, job["clips"])
             anim_registry[job["key"]] = {"model": "assets/" + dst_rel, "clips": clip_map}
             summary = ", ".join(f"{k}={v['index']}({v['source']})" for k, v in clip_map.items())
-            print(f"  [OK UNIT] {dst_rel}  [{summary}]")
+            print(
+                f"  [OK UNIT] {dst_rel}  meshes:{orig_mesh_count}->{m_cnt} mats:{mat_cnt}  "
+                f"boundsZ=[{f_min.z:.2f},{f_max.z:.2f}] baseZ=[{c_min.z:.2f},{c_max.z:.2f}]  [{summary}]"
+            )
 
         export_glb(dst_abs, animated=True)
 
-    # -------------------------------------------------------------------------
-    # B. Static Combat Projectiles, Banners, Scenery & Campaign Settlements
-    # -------------------------------------------------------------------------
-    STATIC_JOBS = [
-        # Projectiles
-        (arrow_gltf, "models/combat/arrow.glb", True, 1.0),
-
-        # Faction & Regiment Banners (bottom-pivoted for shader windSway!)
-        (dung("banner_blue.gltf"),          "models/banners/banner_blue.glb",     False, 1.0),
-        (dung("banner_red.gltf"),           "models/banners/banner_red.glb",      False, 1.0),
-        (dung("banner_yellow.gltf"),        "models/banners/banner_gold.glb",     False, 1.0),
-        (dung("banner_green.gltf"),         "models/banners/banner_green.glb",    False, 1.0),
-        (dung("banner_white.gltf"),         "models/banners/banner_white.glb",    False, 1.0),
-        (dung("banner_patternA_blue.gltf"), "models/banners/regiment_blue.glb",   False, 1.0),
-        (dung("banner_patternA_red.gltf"),  "models/banners/regiment_red.glb",    False, 1.0),
-
-        # Battlefield Nature (Stylized Nature MegaKit)
-        (nat("CommonTree_1.gltf"),   "models/env/tree_oak_1.glb",   False, 1.0),
-        (nat("CommonTree_3.gltf"),   "models/env/tree_oak_2.glb",   False, 1.0),
-        (nat("Pine_1.gltf"),         "models/env/tree_pine_1.glb",  False, 1.0),
-        (nat("Pine_3.gltf"),         "models/env/tree_pine_2.glb",  False, 1.0),
-        (nat("Bush_Common.gltf"),    "models/env/bush_1.glb",       False, 1.0),
-        (nat("Rock_Medium_1.gltf"),  "models/env/rock_1.glb",       False, 1.0),
-        (nat("Rock_Medium_2.gltf"),  "models/env/rock_2.glb",       False, 1.0),
-
-        # 3D Campaign Map Landmarks (Ultimate Fantasy RTS)
-        (cap_src,  "models/settlements/settlement_capital.glb", False, 1.0),
-        (fort_src, "models/settlements/settlement_fort.glb",    False, 1.0),
-        (town_src, "models/settlements/settlement_town.glb",    False, 1.0),
-        (vill_src, "models/settlements/settlement_village.glb", False, 1.0),
-        (mtn_lg,   "models/settlements/map_mountain.glb",       False, 1.0),
-        (mtn_grp,  "models/settlements/map_mountain_group.glb", False, 1.0),
-        (pine_grp, "models/settlements/map_forest_group.glb",   False, 1.0),
+    # B. Grounded Banners (mounted on wooden flagpoles)
+    BANNER_JOBS = [
+        (dung("banner_blue.gltf"),          "models/banners/banner_blue.glb"),
+        (dung("banner_red.gltf"),           "models/banners/banner_red.glb"),
+        (dung("banner_yellow.gltf"),        "models/banners/banner_gold.glb"),
+        (dung("banner_green.gltf"),         "models/banners/banner_green.glb"),
+        (dung("banner_white.gltf"),         "models/banners/banner_white.glb"),
+        (dung("banner_patternA_blue.gltf"), "models/banners/regiment_blue.glb"),
+        (dung("banner_patternA_red.gltf"),  "models/banners/regiment_red.glb"),
     ]
+    for src, dst_rel in BANNER_JOBS:
+        if not src or not os.path.isfile(src) or DRY_RUN:
+            continue
+        clear_scene()
+        import_gltf(src)
+        build_grounded_banner_with_pole()
+        export_glb(os.path.join(DST_ASSETS, dst_rel), animated=False)
+        print(f"  [OK BANNER] {dst_rel} (with grounded pole)")
 
+    # C. Static Combat, Nature & Settlement Props
+    STATIC_JOBS = [
+        (arrow_gltf,                 "models/combat/arrow.glb",                    True,  1.0),
+        (nat("CommonTree_1.gltf"),   "models/env/tree_oak_1.glb",                  False, 1.0),
+        (nat("CommonTree_3.gltf"),   "models/env/tree_oak_2.glb",                  False, 1.0),
+        (nat("Pine_1.gltf"),         "models/env/tree_pine_1.glb",                 False, 1.0),
+        (nat("Pine_3.gltf"),         "models/env/tree_pine_2.glb",                 False, 1.0),
+        (nat("Bush_Common.gltf"),    "models/env/bush_1.glb",                      False, 1.0),
+        (nat("Rock_Medium_1.gltf"),  "models/env/rock_1.glb",                      False, 1.0),
+        (nat("Rock_Medium_2.gltf"),  "models/env/rock_2.glb",                      False, 1.0),
+        (cap_src,                    "models/settlements/settlement_capital.glb",  False, 1.0),
+        (fort_src,                   "models/settlements/settlement_fort.glb",     False, 1.0),
+        (town_src,                   "models/settlements/settlement_town.glb",     False, 1.0),
+        (vill_src,                   "models/settlements/settlement_village.glb",  False, 1.0),
+        (mtn_lg,                     "models/settlements/map_mountain.glb",        False, 1.0),
+        (mtn_grp,                    "models/settlements/map_mountain_group.glb",  False, 1.0),
+        (pine_grp,                   "models/settlements/map_forest_group.glb",    False, 1.0),
+    ]
     for src, dst_rel, center_origin, scale_mult in STATIC_JOBS:
-        if not src or not os.path.isfile(src):
-            print(f"  [SKIP MISSING] {dst_rel}")
+        if not src or not os.path.isfile(src) or DRY_RUN:
             continue
-        dst_abs = os.path.join(DST_ASSETS, dst_rel)
-        if DRY_RUN:
-            print(f"  [DRY-RUN STATIC] {os.path.basename(src)} -> {dst_rel}")
-            continue
-
         clear_scene()
         import_gltf(src)
         center_or_ground_static(center_origin=center_origin, scale_mult=scale_mult)
-        export_glb(dst_abs, animated=False)
-        print(f"  [OK STATIC] {dst_rel} (from {os.path.basename(src)})")
+        export_glb(os.path.join(DST_ASSETS, dst_rel), animated=False)
+        print(f"  [OK STATIC] {dst_rel}")
 
     if not DRY_RUN and anim_registry:
         write_anim_clips_lua(anim_registry)
