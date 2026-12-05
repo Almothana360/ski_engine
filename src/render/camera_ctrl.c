@@ -275,10 +275,17 @@ void SkiCameraJumpTo(SkiCameraCtrl *cam, const SkiTerrain *terrain, float x, flo
     if (terrain && terrain->loaded) {
         y = SkiTerrainIsInside(terrain, x, z) ? SkiTerrainGetHeight(terrain, x, z) : terrain->base_y;
     }
+    float dx = x - cam->smooth_focus.x;
+    float dz = z - cam->smooth_focus.z;
+    bool farJump = (dx * dx + dz * dz) > 36.0f;
+
     cam->rts_target_focus = (Vector3){ x, y, z };
     cam->anchor_pos       = cam->rts_target_focus;
     if (snap) {
         cam->snap_next_update = true;
+        if (cam->time > 0.25f && farJump) {
+            cam->rts_snap_fx_timer = 0.22f;
+        }
     }
 }
 
@@ -597,6 +604,11 @@ static void UpdateRts(SkiCameraCtrl *cam, float dt,
     };
     float desiredPitch = ComputeRtsPitchForAltitude(&cam->rts, cam->rts.altitude);
 
+    float lagX     = desiredFocus.x - cam->smooth_focus.x;
+    float lagZ     = desiredFocus.z - cam->smooth_focus.z;
+    float focusLag = sqrtf(lagX * lagX + lagZ * lagZ);
+    bool wasSnap   = cam->snap_next_update;
+
     if (cam->snap_next_update) {
         cam->smooth_focus         = desiredFocus;
         cam->rts_smooth_altitude  = cam->rts.altitude;
@@ -611,6 +623,13 @@ static void UpdateRts(SkiCameraCtrl *cam, float dt,
         float coupledPitch        = ComputeRtsPitchForAltitude(&cam->rts, cam->rts_smooth_altitude);
         cam->rts_smooth_pitch_deg = Lerp(cam->rts_smooth_pitch_deg, coupledPitch, alpha);
     }
+
+    if (cam->rts_snap_fx_timer > 0.0f) {
+        cam->rts_snap_fx_timer = fmaxf(0.0f, cam->rts_snap_fx_timer - dt);
+    }
+    bool fastPanActive = (panLenSq > 0.0001f && fastPan);
+    bool fastJump      = (!wasSnap && focusLag > 7.5f);
+    cam->rts_speed_fx_active = fastPanActive || fastJump || (cam->rts_snap_fx_timer > 0.0f);
 
     // 5. Coupled altitude-to-pitch orbit placement
     float sinP     = fmaxf(sinf(cam->rts_smooth_pitch_deg * DEG2RAD), 0.18f);
@@ -661,6 +680,14 @@ void SkiCameraUpdate(SkiCameraCtrl *cam, float dt,
     cam->move_speed = (dt > 0.0001f)
         ? (Vector3Distance(cam->base_cam.position, cam->prev_pos) / dt)
         : 0.0f;
+
+    if (cam->mode == SKI_CAM_RTS) {
+        if (!cam->rts_speed_fx_active) {
+            cam->move_speed = 0.0f;
+        } else if (cam->rts_snap_fx_timer > 0.0f && cam->move_speed < 36.0f) {
+            cam->move_speed = 36.0f;
+        }
+    }
 }
 
 Camera3D SkiCameraGetBase(const SkiCameraCtrl *cam) {

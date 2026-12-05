@@ -1,6 +1,6 @@
--- Production Regiment & Soldier Module
--- Features: 2-opt non-crossing slot assignment (clean 180-deg rank turns), pairwise soldier separation,
--- 4-bucket GPU pose sharing, General's Guard unit & aura, instant deployment reposition, per-soldier rings.
+-- Production Regiment & Soldier Module (Phase 3C Combat-Ready)
+-- Features: 2-opt non-crossing slot matching, pairwise separation, 4-bucket GPU pose sharing,
+-- General's Guard & aura, hit-flash decay, spear bracing, attack-order arrows & persistent fallen bodies.
 local manifest = require("shared.assets_manifest")
 local clips    = require("shared.anim_clips")
 local tuning   = require("shared.tuning")
@@ -19,28 +19,28 @@ function M.reset_ids()
     global_step_sfx_cd = 0.0
 end
 
-local function wrap_angle_deg(a)
+function M.wrap_angle_deg(a)
     while a > 180.0 do a = a - 360.0 end
     while a < -180.0 do a = a + 360.0 end
     return a
 end
 
-local function step_angle_deg(curr, target, max_step)
-    local diff = wrap_angle_deg(target - curr)
+function M.step_angle_deg(curr, target, max_step)
+    local diff = M.wrap_angle_deg(target - curr)
     if math.abs(diff) <= max_step then
         return target
     end
-    return wrap_angle_deg(curr + (diff > 0 and max_step or -max_step))
+    return M.wrap_angle_deg(curr + (diff > 0 and max_step or -max_step))
 end
 
-local function set_soldier_anim(reg, s, state_name)
-    if s.anim_state == state_name then return end
+function M.set_soldier_anim(reg, s, state_name, force_restart)
+    if (not force_restart) and (s.anim_state == state_name) then return end
     s.anim_state = state_name
     if not s.entity or not reg.clips then return end
 
     local clip_idx = reg.clips[state_name] or reg.clips.idle or 0
     local fc = (reg.clips.frames and reg.clips.frames[state_name]) or 30
-    local loop = (state_name ~= "death")
+    local loop = (state_name ~= "death" and state_name ~= "attack" and state_name ~= "hit")
     local start_frame = 0.0
     if loop and fc > 1 then
         start_frame = ((global_anim_clock * s.anim_fps) + (s.bucket * 0.25 * fc)) % fc
@@ -48,8 +48,7 @@ local function set_soldier_anim(reg, s, state_name)
     engine.entity.play_anim(s.entity, clip_idx, loop, s.anim_fps, start_frame)
 end
 
--- Minimizes total squared travel distance via fast 2-opt swaps so soldier paths NEVER cross
--- when reversing direction (eliminates the blob/clumping effect on 180-degree turns!).
+-- 2-opt minimum squared-distance slot matching (eliminates cross-through blobbing on 180-deg turns)
 local function assign_non_crossing_slots(living, slots)
     local n = math.min(#living, #slots)
     local assign = {}
@@ -169,7 +168,6 @@ function M.spawn(models, desc)
     for i, s in ipairs(slots) do
         local y = engine.terrain.is_loaded() and engine.terrain.get_height(s.x, s.z) or 0.0
         local yaw_jitter = math.sin(i * 11.7) * 3.5
-        -- General stands slightly larger at the front-center slot
         local is_commander_model = is_general and (i == math.ceil(math.min(count, used_cols) * 0.5))
         local sc = arch.scale * (is_commander_model and 1.12 or 1.0)
         local eid = engine.entity.spawn({
@@ -197,6 +195,10 @@ function M.spawn(models, desc)
             target_yaw   = yaw + yaw_jitter,
             step_delay   = 0.0,
             moving       = false,
+            in_melee     = false,
+            attack_cd    = 0.25 + (i % 5) * 0.14,
+            anim_lock    = 0.0,
+            hit_flash    = 0.0,
             hp           = arch.hp,
             max_hp       = arch.hp,
             alive        = true,
@@ -228,7 +230,6 @@ function M.spawn(models, desc)
     local half_d = (rows * arch.spacing_z) * 0.5 + 0.7
     local radius = math.sqrt(half_w * half_w + half_d * half_d)
 
-    -- Deep-copy General ability stubs so each General tracks independent cooldowns
     local abilities = nil
     if is_general and arch.abilities then
         abilities = {}
@@ -266,6 +267,8 @@ function M.spawn(models, desc)
         soldiers        = soldiers,
         alive_count     = count,
         max_count       = count,
+        casualties      = 0,
+        kills           = 0,
         morale          = arch.morale,
         max_morale      = arch.morale,
         banner_entity   = banner_eid,
@@ -279,6 +282,13 @@ function M.spawn(models, desc)
         stance_skirmish = (desc.archetype == "archer"),
         stance_fire     = (desc.archetype == "archer"),
         routing         = false,
+        braced          = (desc.archetype == "spearman"),
+        attack_target   = nil,
+        engaged_with    = nil,
+        charge_timer    = 0.0,
+        pursuit_timer   = 0.0,
+        volley_cd       = 0.6 + (next_regiment_id % 3) * 0.35,
+        skirmish_cd     = 0.0,
         moving_count    = 0,
         dust_timer      = 0.15 + (next_regiment_id % 5) * 0.08,
         step_sfx_timer  = 0.30 + (next_regiment_id % 4) * 0.12,
@@ -301,7 +311,6 @@ function M.spawn_skirmish_armies(models)
     M.reset_ids()
     local regs = {}
 
-    -- Player Army (South, facing North) â€” includes dedicated General's Guard
     local p_layout = {
         { archetype = "general",   x =   0.0, z =  36.0, yaw_deg = 180, name = "Lord Commander", control_group = 5 },
         { archetype = "swordsman", x =  -9.5, z =  17.0, yaw_deg = 180, name = "1st Swords",     control_group = 1 },
@@ -316,7 +325,6 @@ function M.spawn_skirmish_armies(models)
         regs[#regs + 1] = M.spawn(models, d)
     end
 
-    -- Enemy Army (North, facing South) â€” includes Enemy Warlord General
     local e_layout = {
         { archetype = "general",   x =   0.0, z = -36.0, yaw_deg = 0, name = "Enemy Warlord" },
         { archetype = "swordsman", x =  -9.5, z = -17.0, yaw_deg = 0, name = "Iron Guard" },
@@ -334,6 +342,59 @@ function M.spawn_skirmish_armies(models)
     return regs
 end
 
+-- Persistent fallen body on terrain (plays death clip once, drops outline/shadow so living men stay crisp)
+function M.kill_soldier(reg, s, killer_reg)
+    if not s or not s.alive then return end
+    s.alive      = false
+    s.hp         = 0.0
+    s.moving     = false
+    s.in_melee   = false
+    s.hit_flash  = 0.0
+
+    reg.alive_count = math.max(0, reg.alive_count - 1)
+    reg.casualties  = (reg.casualties or 0) + 1
+    reg.morale      = math.max(0.0, reg.morale - (s.is_commander and 18.0 or 2.6))
+    if killer_reg then
+        killer_reg.kills = (killer_reg.kills or 0) + 1
+    end
+
+    if s.entity then
+        engine.entity.set_hit_flash(s.entity, 0.0)
+        -- Bit 1 = SKI_ENTITY_VISIBLE only (drops outline & shadow on corpses for performance + readability)
+        engine.entity.set_flags(s.entity, 1)
+        engine.entity.set_tint(s.entity, { 148, 142, 136, 255 })
+        local y = engine.terrain.is_loaded() and engine.terrain.get_height(s.x, s.z) or s.y
+        engine.entity.set_position(s.entity, s.x, y + 0.02, s.z)
+        M.set_soldier_anim(reg, s, "death", true)
+    end
+
+    if reg.alive_count == 0 then
+        reg.selected      = false
+        reg.attack_target = nil
+        reg.engaged_with  = nil
+        reg.order.active  = false
+        if reg.banner_entity then
+            -- Tip the fallen regiment's banner onto the battlefield ground
+            engine.entity.set_rotation(reg.banner_entity, 76.0, reg.yaw_deg, 18.0)
+            engine.entity.set_wind_sway(reg.banner_entity, 0.0)
+        end
+    end
+end
+
+function M.damage_soldier(reg, s, dmg, attacker_reg, flash_col)
+    if not s or not s.alive or dmg <= 0.0 then return false end
+    s.hp = s.hp - dmg
+    s.hit_flash = 0.16
+    if s.entity then
+        engine.entity.set_hit_flash(s.entity, 0.85, flash_col or { 1.0, 0.90, 0.65 })
+    end
+    if s.hp <= 0.0 then
+        M.kill_soldier(reg, s, attacker_reg)
+        return true
+    end
+    return false
+end
+
 local function clamp_to_bounds(x, z, bounds)
     local min_x = bounds and bounds.min_x or -(tuning.battlefield.size_x * 0.5 - 6.0)
     local max_x = bounds and bounds.max_x or  (tuning.battlefield.size_x * 0.5 - 6.0)
@@ -342,7 +403,6 @@ local function clamp_to_bounds(x, z, bounds)
     return math.max(min_x, math.min(max_x, x)), math.max(min_z, math.min(max_z, z))
 end
 
--- Instant placement for Deployment Phase (snaps regiment cleanly inside deployment box)
 function M.deploy_instant(reg, cx, cz, yaw_deg, cols, deploy_bounds)
     if not reg or reg.alive_count <= 0 then return end
     cx, cz = clamp_to_bounds(cx, cz, deploy_bounds)
@@ -364,12 +424,12 @@ function M.deploy_instant(reg, cx, cz, yaw_deg, cols, deploy_bounds)
                 s.y = has_terrain and engine.terrain.get_height(s.x, s.z) or 0.0
                 s.yaw_deg    = yaw_deg + math.sin(i * 11.7) * 3.5
                 s.target_x   = s.x; s.target_z = s.z; s.target_yaw = s.yaw_deg
-                s.step_delay = 0.0; s.moving   = false
+                s.step_delay = 0.0; s.moving   = false; s.in_melee = false
                 if s.entity then
                     engine.entity.set_position(s.entity, s.x, s.y, s.z)
                     engine.entity.set_rotation(s.entity, 0.0, s.yaw_deg, 0.0)
                 end
-                set_soldier_anim(reg, s, "idle")
+                M.set_soldier_anim(reg, s, "idle")
             end
             slot_i = slot_i + 1
         end
@@ -383,8 +443,9 @@ function M.deploy_instant(reg, cx, cz, yaw_deg, cols, deploy_bounds)
     reg.half_w  = (used_cols * arch.spacing_x) * 0.5 + 0.7
     reg.half_d  = (rows * arch.spacing_z) * 0.5 + 0.7
     reg.radius  = math.sqrt(reg.half_w * reg.half_w + reg.half_d * reg.half_d)
-    reg.order.active = false
-    reg.order.slots  = nil
+    reg.order.active  = false
+    reg.order.slots   = nil
+    reg.attack_target = nil
 
     if reg.banner_entity then
         local rad = math.rad(yaw_deg)
@@ -396,9 +457,13 @@ function M.deploy_instant(reg, cx, cz, yaw_deg, cols, deploy_bounds)
     end
 end
 
--- Issues a formation march/run order with 2-opt non-crossing slot matching
-function M.issue_move_order(reg, cx, cz, yaw_deg, cols, run)
+function M.issue_move_order(reg, cx, cz, yaw_deg, cols, run, keep_attack_target)
     if not reg or reg.alive_count <= 0 then return end
+
+    if not keep_attack_target then
+        reg.attack_target = nil
+        reg.engaged_with  = nil
+    end
 
     cx, cz = clamp_to_bounds(cx, cz, nil)
     local arch = reg.arch
@@ -423,6 +488,9 @@ function M.issue_move_order(reg, cx, cz, yaw_deg, cols, run)
             local already_moving = s.moving
             s.step_delay = already_moving and 0.0 or (sl.row * 0.08 + (sl.col % 3) * 0.025)
             s.moving     = true
+            if not keep_attack_target then
+                s.in_melee = false
+            end
         end
     end
 
@@ -447,6 +515,32 @@ function M.issue_move_order(reg, cx, cz, yaw_deg, cols, run)
     }
 end
 
+function M.issue_attack_order(reg, target_reg, charge)
+    if not reg or reg.alive_count <= 0 or not target_reg or target_reg.alive_count <= 0 then return end
+    reg.attack_target = target_reg
+    reg.pursuit_timer = 0.0
+    if charge ~= nil then
+        reg.stance_run = charge and true or false
+    end
+
+    -- Archers pivot toward target and shoot if in range; melee units advance immediately
+    if reg.archetype == "archer" then
+        local dx, dz = target_reg.x - reg.x, target_reg.z - reg.z
+        local dist = math.sqrt(dx * dx + dz * dz)
+        local yaw  = math.deg(math.atan(dx, dz))
+        if dist <= (reg.arch.range or 34.0) * 0.96 then
+            M.issue_move_order(reg, reg.x, reg.z, yaw, reg.cols, reg.stance_run, true)
+        else
+            local approach = dist - ((reg.arch.range or 34.0) * 0.85)
+            M.issue_move_order(reg, reg.x + (dx / dist) * approach, reg.z + (dz / dist) * approach, yaw, reg.cols, reg.stance_run, true)
+        end
+    else
+        local dx, dz = target_reg.x - reg.x, target_reg.z - reg.z
+        local yaw = math.deg(math.atan(dx, dz))
+        M.issue_move_order(reg, target_reg.x, target_reg.z, yaw, reg.cols, reg.stance_run, true)
+    end
+end
+
 function M.set_run_stance(reg, enabled)
     if not reg then return end
     reg.stance_run = enabled and true or false
@@ -457,9 +551,11 @@ end
 
 function M.halt(reg)
     if not reg then return end
-    reg.order.active = false
-    reg.order.type   = "idle"
-    reg.order.slots  = nil
+    reg.order.active  = false
+    reg.order.type    = "idle"
+    reg.order.slots   = nil
+    reg.attack_target = nil
+    reg.engaged_with  = nil
     for _, s in ipairs(reg.soldiers) do
         if s.alive then
             s.target_x   = s.x
@@ -467,12 +563,12 @@ function M.halt(reg)
             s.target_yaw = s.yaw_deg
             s.step_delay = 0.0
             s.moving     = false
-            set_soldier_anim(reg, s, "idle")
+            s.in_melee   = false
+            M.set_soldier_anim(reg, s, "idle")
         end
     end
 end
 
--- Per-frame movement with pairwise personal-space separation (eliminates unit blobbing!)
 function M.update_all(regiments, dt)
     if dt <= 0.0 then return end
     global_anim_clock = global_anim_clock + dt
@@ -484,7 +580,12 @@ function M.update_all(regiments, dt)
 
     for _, reg in ipairs(regiments) do
         if reg.alive_count > 0 then
-            -- Tick General ability cooldowns
+            if reg.charge_timer > 0.0 then
+                reg.charge_timer = math.max(0.0, reg.charge_timer - dt)
+            end
+            if reg.skirmish_cd > 0.0 then
+                reg.skirmish_cd = math.max(0.0, reg.skirmish_cd - dt)
+            end
             if reg.abilities then
                 for _, ab in ipairs(reg.abilities) do
                     if ab.timer > 0.0 then
@@ -512,81 +613,100 @@ function M.update_all(regiments, dt)
 
             for i = 1, ln do
                 local s = living[i]
-                local dx = s.target_x - s.x
-                local dz = s.target_z - s.z
-                local dist2 = dx * dx + dz * dz
 
-                if dist2 > 0.04 then
-                    moving_n = moving_n + 1
-                    s.moving = true
-                    if s.step_delay > 0.0 then
-                        s.step_delay = s.step_delay - dt
-                        set_soldier_anim(reg, s, "idle")
-                    else
-                        local dist = math.sqrt(dist2)
-                        local des_vx = (dx / dist) * max_speed
-                        local des_vz = (dz / dist) * max_speed
+                -- Decay arcade hit-flash cleanly
+                if s.hit_flash > 0.0 then
+                    s.hit_flash = s.hit_flash - dt
+                    if s.hit_flash <= 0.0 then
+                        s.hit_flash = 0.0
+                        if s.entity then engine.entity.set_hit_flash(s.entity, 0.0) end
+                    end
+                end
+                if s.anim_lock > 0.0 then
+                    s.anim_lock = math.max(0.0, s.anim_lock - dt)
+                end
 
-                        -- Soft separation push from nearby squadmates so soldiers walk around each other
-                        local rep_x, rep_z = 0.0, 0.0
-                        for j = 1, ln do
-                            if j ~= i then
-                                local o = living[j]
-                                local ox = s.x - o.x
-                                local oz = s.z - o.z
-                                local od2 = ox * ox + oz * oz
-                                if od2 > 0.0001 and od2 < sep_d2 then
-                                    local od = math.sqrt(od2)
-                                    local push = ((sep_d - od) / sep_d) * max_speed * 0.95
-                                    rep_x = rep_x + (ox / od) * push
-                                    rep_z = rep_z + (oz / od) * push
-                                elseif od2 <= 0.0001 then
-                                    rep_x = rep_x + math.cos(i * 2.3) * 1.2
-                                    rep_z = rep_z + math.sin(i * 2.3) * 1.2
+                -- Soldiers actively fighting in melee are moved & animated by shared/combat.lua
+                if not s.in_melee then
+                    local dx = s.target_x - s.x
+                    local dz = s.target_z - s.z
+                    local dist2 = dx * dx + dz * dz
+
+                    if dist2 > 0.04 then
+                        moving_n = moving_n + 1
+                        s.moving = true
+                        if s.step_delay > 0.0 then
+                            s.step_delay = s.step_delay - dt
+                            if s.anim_lock <= 0.0 then M.set_soldier_anim(reg, s, "idle") end
+                        else
+                            local dist = math.sqrt(dist2)
+                            local des_vx = (dx / dist) * max_speed
+                            local des_vz = (dz / dist) * max_speed
+
+                            local rep_x, rep_z = 0.0, 0.0
+                            for j = 1, ln do
+                                if j ~= i then
+                                    local o = living[j]
+                                    local ox = s.x - o.x
+                                    local oz = s.z - o.z
+                                    local od2 = ox * ox + oz * oz
+                                    if od2 > 0.0001 and od2 < sep_d2 then
+                                        local od = math.sqrt(od2)
+                                        local push = ((sep_d - od) / sep_d) * max_speed * 0.95
+                                        rep_x = rep_x + (ox / od) * push
+                                        rep_z = rep_z + (oz / od) * push
+                                    elseif od2 <= 0.0001 then
+                                        rep_x = rep_x + math.cos(i * 2.3) * 1.2
+                                        rep_z = rep_z + math.sin(i * 2.3) * 1.2
+                                    end
                                 end
                             end
+
+                            local vx = des_vx + rep_x
+                            local vz = des_vz + rep_z
+                            local spd = math.sqrt(vx * vx + vz * vz)
+                            if spd > max_speed then
+                                vx = (vx / spd) * max_speed
+                                vz = (vz / spd) * max_speed
+                                spd = max_speed
+                            end
+
+                            local move_yaw = math.deg(math.atan(vx, vz))
+                            s.yaw_deg = M.step_angle_deg(s.yaw_deg, move_yaw, turn_rate * dt)
+
+                            local ang_err = math.abs(M.wrap_angle_deg(move_yaw - s.yaw_deg))
+                            local turn_factor = (ang_err > 65.0) and 0.50 or 1.0
+                            local step_scale = math.min(1.0, dist / math.max(0.001, spd * dt)) * turn_factor
+
+                            s.x = s.x + vx * dt * step_scale
+                            s.z = s.z + vz * dt * step_scale
+                            s.y = has_terrain and engine.terrain.get_height(s.x, s.z) or 0.0
+
+                            if s.entity then
+                                engine.entity.set_position(s.entity, s.x, s.y, s.z)
+                                engine.entity.set_rotation(s.entity, 0.0, s.yaw_deg, 0.0)
+                            end
+                            if s.anim_lock <= 0.0 then
+                                M.set_soldier_anim(reg, s, is_run and "run" or "walk")
+                            end
                         end
-
-                        local vx = des_vx + rep_x
-                        local vz = des_vz + rep_z
-                        local spd = math.sqrt(vx * vx + vz * vz)
-                        if spd > max_speed then
-                            vx = (vx / spd) * max_speed
-                            vz = (vz / spd) * max_speed
-                            spd = max_speed
+                    else
+                        if s.moving then
+                            s.x = s.target_x
+                            s.z = s.target_z
+                            s.y = has_terrain and engine.terrain.get_height(s.x, s.z) or 0.0
+                            s.moving = false
                         end
-
-                        local move_yaw = math.deg(math.atan(vx, vz))
-                        s.yaw_deg = step_angle_deg(s.yaw_deg, move_yaw, turn_rate * dt)
-
-                        local ang_err = math.abs(wrap_angle_deg(move_yaw - s.yaw_deg))
-                        local turn_factor = (ang_err > 65.0) and 0.50 or 1.0
-                        local step_scale = math.min(1.0, dist / math.max(0.001, spd * dt)) * turn_factor
-
-                        s.x = s.x + vx * dt * step_scale
-                        s.z = s.z + vz * dt * step_scale
-                        s.y = has_terrain and engine.terrain.get_height(s.x, s.z) or 0.0
-
-                        if s.entity then
+                        local prev_yaw = s.yaw_deg
+                        s.yaw_deg = M.step_angle_deg(s.yaw_deg, s.target_yaw, turn_rate * dt)
+                        if s.entity and math.abs(s.yaw_deg - prev_yaw) > 0.05 then
                             engine.entity.set_position(s.entity, s.x, s.y, s.z)
                             engine.entity.set_rotation(s.entity, 0.0, s.yaw_deg, 0.0)
                         end
-                        set_soldier_anim(reg, s, is_run and "run" or "walk")
+                        if s.anim_lock <= 0.0 then
+                            M.set_soldier_anim(reg, s, "idle")
+                        end
                     end
-                else
-                    if s.moving then
-                        s.x = s.target_x
-                        s.z = s.target_z
-                        s.y = has_terrain and engine.terrain.get_height(s.x, s.z) or 0.0
-                        s.moving = false
-                    end
-                    local prev_yaw = s.yaw_deg
-                    s.yaw_deg = step_angle_deg(s.yaw_deg, s.target_yaw, turn_rate * dt)
-                    if s.entity and math.abs(s.yaw_deg - prev_yaw) > 0.05 then
-                        engine.entity.set_position(s.entity, s.x, s.y, s.z)
-                        engine.entity.set_rotation(s.entity, 0.0, s.yaw_deg, 0.0)
-                    end
-                    set_soldier_anim(reg, s, "idle")
                 end
 
                 sum_x = sum_x + s.x
@@ -595,6 +715,7 @@ function M.update_all(regiments, dt)
 
             reg.alive_count  = ln
             reg.moving_count = moving_n
+            reg.braced       = (reg.archetype == "spearman" and moving_n == 0 and not reg.routing and not reg.engaged_with)
 
             if ln > 0 then
                 reg.x = sum_x / ln
@@ -602,8 +723,8 @@ function M.update_all(regiments, dt)
                 reg.y = has_terrain and engine.terrain.get_height(reg.x, reg.z) or 0.0
 
                 if reg.order and reg.order.active then
-                    reg.yaw_deg = step_angle_deg(reg.yaw_deg, reg.order.yaw_deg, 130.0 * dt)
-                    if moving_n == 0 then
+                    reg.yaw_deg = M.step_angle_deg(reg.yaw_deg, reg.order.yaw_deg, 130.0 * dt)
+                    if moving_n == 0 and not reg.engaged_with then
                         reg.yaw_deg      = reg.order.yaw_deg
                         reg.order.active = false
                         reg.order.type   = "idle"
@@ -684,7 +805,6 @@ function M.draw_tactical_overlays(regiments, tactical_peek, birdseye_mode)
                 end
 
                 if birdseye_mode and not reg.selected and not reg.hovered then
-                    -- Clean NATO-style battlefield footprint rectangle in Bird's-Eye planning mode (fast & readable!)
                     local rad = math.rad(reg.yaw_deg)
                     local fx, fz = math.sin(rad), math.cos(rad)
                     local rx, rz = math.cos(rad), -math.sin(rad)
@@ -710,7 +830,20 @@ function M.draw_tactical_overlays(regiments, tactical_peek, birdseye_mode)
                     end
                 end
 
-                -- General's Command Aura Ring (dashed gold circle)
+                -- Braced Spear Wall indicator bar along front rank
+                if reg.braced and (reg.selected or tactical_peek) then
+                    local rad = math.rad(reg.yaw_deg)
+                    local fx, fz = math.sin(rad), math.cos(rad)
+                    local rx, rz = math.cos(rad), -math.sin(rad)
+                    local front = reg.half_d + 0.15
+                    local hw = reg.half_w * 0.92
+                    engine.tactical.line(
+                        reg.x - rx * hw + fx * front, reg.z - rz * hw + fz * front,
+                        reg.x + rx * hw + fx * front, reg.z + rz * hw + fz * front,
+                        { width = 0.34, color = { 128, 224, 248, 215 } }
+                    )
+                end
+
                 if reg.is_general and reg.aura_radius > 0.0 and (reg.selected or tactical_peek or birdseye_mode) then
                     engine.tactical.ring(reg.x, reg.z, reg.aura_radius, {
                         thickness  = 0.24,
@@ -721,7 +854,6 @@ function M.draw_tactical_overlays(regiments, tactical_peek, birdseye_mode)
                     })
                 end
 
-                -- Crisp facing arrow ahead of front rank
                 local rad = math.rad(reg.yaw_deg)
                 local fx, fz = math.sin(rad), math.cos(rad)
                 local front = reg.half_d + 0.35
@@ -731,8 +863,20 @@ function M.draw_tactical_overlays(regiments, tactical_peek, birdseye_mode)
                     { width = 0.26, head_width = 0.92, head_length = 1.10, color = ring_col }
                 )
 
-                -- Active move-order path arrow + destination pips
-                if reg.order and reg.order.active then
+                -- Crimson Attack / Focus-Fire Order Arrow
+                if reg.attack_target and reg.attack_target.alive_count > 0 then
+                    local atk_col = (reg.archetype == "archer")
+                        and { 248, 198, 72, 235 }
+                        or  { 242, 74, 68, 235 }
+                    engine.tactical.arrow(reg.x, reg.z, reg.attack_target.x, reg.attack_target.z, {
+                        width       = 0.34,
+                        head_width  = 1.15,
+                        head_length = 1.35,
+                        color       = atk_col,
+                        dashed      = (reg.archetype == "archer"),
+                        dash_length = 1.4,
+                    })
+                elseif reg.order and reg.order.active then
                     local order_col = reg.order.run and { 248, 178, 72, 225 } or { 112, 238, 148, 215 }
                     engine.tactical.arrow(reg.x, reg.z, reg.order.x, reg.order.z, {
                         width       = 0.30,
@@ -806,7 +950,8 @@ function M.draw_floating_banners(regiments)
                     elseif reg.control_group and reg.is_player then
                         count_str = "[" .. reg.control_group .. "] " .. count_str
                     end
-                    local lbl_col = reg.is_general and tuning.colors.gold or tuning.colors.parchment
+                    local lbl_col = reg.engaged_with and { 255, 165, 115, 255 }
+                                 or (reg.is_general and tuning.colors.gold or tuning.colors.parchment)
                     engine.ui.label(count_str, rect.x + 27, rect.y + 4, 12, lbl_col, "left", ui_skin.fonts.header)
 
                     local hp_ratio = M.get_hp_ratio(reg)

@@ -83,6 +83,8 @@ typedef struct SkiCameraCtrl {
     float rts_smooth_altitude;
     float rts_smooth_yaw_deg;
     float rts_smooth_pitch_deg;
+    bool rts_speed_fx_active;
+    float rts_snap_fx_timer;
 
     // Orbital configuration
     float orbit_yaw_deg;

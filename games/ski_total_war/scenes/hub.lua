@@ -10,8 +10,8 @@ local LADDER = {
     { id = "t02_mouse_selection", title = "T02  Mouse Selection & Groups",     ready = true,  desc = "Per-soldier rings, gold marquee, 1-6, 3D cards" },
     { id = "t03_formations_drag", title = "T03  RMB Formations & March",       ready = true,  desc = "RMB drag width/facing ghosting & marching" },
     { id = "t04_hud_unit_cards",  title = "T04  Battle HUD & Minimap",         ready = true,  desc = "Minimap, balance bar, speed controls & stances" },
-    { id = "t05_melee_cavalry",   title = "T05  Melee Clash & Cavalry Charge", ready = false, desc = "Front-rank pairing, spear brace, flank shock" },
-    { id = "t06_archers_volleys", title = "T06  Archers & Parabolic Volleys",  ready = false, desc = "Firing arcs, arrow trails & stuck arrows" },
+    { id = "t05_melee_cavalry",   title = "T05  Melee Clash & Cavalry Charge", ready = true,  desc = "Front-rank pairing, spear brace, flank shock" },
+    { id = "t06_archers_volleys", title = "T06  Archers & Parabolic Volleys",  ready = true,  desc = "Firing arcs, arrow trails & stuck arrows" },
     { id = "t07_morale_audio_ai", title = "T07  Morale, Audio & Skirmish AI",  ready = false, desc = "Routing, diegetic SFX & tactical AI opponent" },
     { id = "t08_campaign_map",    title = "T08  3D Campaign Map & Army Prep",  ready = false, desc = "Turn map, settlement flags, recruit/disband/merge" },
 }

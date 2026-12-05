@@ -51,32 +51,40 @@ engine.scene.register("t01_battlefield_cam", "scenes/tests/t01_battlefield_cam.l
 engine.scene.register("t02_mouse_selection", "scenes/tests/t02_mouse_selection.lua")
 engine.scene.register("t03_formations_drag", "scenes/tests/t03_formations_drag.lua")
 engine.scene.register("t04_hud_unit_cards",  "scenes/tests/t04_hud_unit_cards.lua")
+engine.scene.register("t05_melee_cavalry",   "scenes/tests/t05_melee_cavalry.lua")
+engine.scene.register("t06_archers_volleys", "scenes/tests/t06_archers_volleys.lua")
 
--- Headless CI smoke harness: verifies t01 -> t02 -> t03 (marching) -> t04 (deploy/HUD/marker)
+-- Headless CI smoke harness: verifies t01 -> t06 (including live melee & parabolic arrow volleys)
 if engine.headless then
     local smoke_stage = 0
     local smoke_frames = 0
     engine.scene.register("_headless_smoke", {
         on_enter = function()
-            engine.log("[SkiTotalWar] Headless smoke test starting (t01 -> t04)...")
+            engine.log("[SkiTotalWar] Headless smoke test starting (t01 -> t06)...")
             engine.scene.load("t01_battlefield_cam", { headless_smoke = true })
         end,
     })
     _G.SKI_RTS_HEADLESS_SMOKE = {
         advance = function(current_name)
             smoke_frames = smoke_frames + 1
-            if current_name == "t01_battlefield_cam" and smoke_frames >= 6 and smoke_stage == 0 then
+            if current_name == "t01_battlefield_cam" and smoke_frames >= 5 and smoke_stage == 0 then
                 smoke_stage = 1; smoke_frames = 0
                 engine.scene.load("t02_mouse_selection", { headless_smoke = true })
-            elseif current_name == "t02_mouse_selection" and smoke_frames >= 6 and smoke_stage == 1 then
+            elseif current_name == "t02_mouse_selection" and smoke_frames >= 5 and smoke_stage == 1 then
                 smoke_stage = 2; smoke_frames = 0
                 engine.scene.load("t03_formations_drag", { headless_smoke = true })
-            elseif current_name == "t03_formations_drag" and smoke_frames >= 12 and smoke_stage == 2 then
+            elseif current_name == "t03_formations_drag" and smoke_frames >= 8 and smoke_stage == 2 then
                 smoke_stage = 3; smoke_frames = 0
                 engine.scene.load("t04_hud_unit_cards", { headless_smoke = true })
-            elseif current_name == "t04_hud_unit_cards" and smoke_frames >= 8 and smoke_stage == 3 then
-                smoke_stage = 4
-                engine.log("[SkiTotalWar] Headless smoke test PASSED (t01 + t02 + t03 + t04 verified).")
+            elseif current_name == "t04_hud_unit_cards" and smoke_frames >= 6 and smoke_stage == 3 then
+                smoke_stage = 4; smoke_frames = 0
+                engine.scene.load("t05_melee_cavalry", { headless_smoke = true })
+            elseif current_name == "t05_melee_cavalry" and smoke_frames >= 16 and smoke_stage == 4 then
+                smoke_stage = 5; smoke_frames = 0
+                engine.scene.load("t06_archers_volleys", { headless_smoke = true })
+            elseif current_name == "t06_archers_volleys" and smoke_frames >= 24 and smoke_stage == 5 then
+                smoke_stage = 6
+                engine.log("[SkiTotalWar] Headless smoke test PASSED (t01 -> t06 verified).")
                 engine.scene.quit()
             end
         end,

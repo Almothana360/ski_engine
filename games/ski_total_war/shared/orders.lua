@@ -1,5 +1,6 @@
--- Production PC RTS Order Controller
--- Supports: Live Battle orders + instant Deployment Phase repositioning (with bounds clamp).
+-- Production PC RTS Order Controller (Phase 3C Combat-Ready)
+-- Supports: RMB click march, RMB click enemy attack/focus-fire, RMB 2x-click run/charge,
+-- RMB hold+drag width/facing ghosts, Alt-drag locked group move, and Deployment Phase instant snap.
 local regiment = require("shared.regiment")
 local sfx      = require("shared.sfx")
 
@@ -12,6 +13,7 @@ function M.new()
         rmb_start_z       = 0.0,
         rmb_curr_x        = 0.0,
         rmb_curr_z        = 0.0,
+        rmb_target_enemy  = nil,
         drag_min_world    = 1.8,
 
         alt_dragging      = false,
@@ -66,9 +68,7 @@ local function build_line_drag_ghosts(selected, x0, z0, x1, z1)
         local rows = math.ceil(reg.alive_count / cols)
         local actual_w = math.max(arch.spacing_x, (cols - 1) * arch.spacing_x)
 
-        local seg_center = (n == 1)
-            and (total_len * 0.5)
-            or  (cursor + per_reg_w * 0.5)
+        local seg_center = (n == 1) and (total_len * 0.5) or (cursor + per_reg_w * 0.5)
         cursor = cursor + per_reg_w + gap
 
         local front_x = x0 + line_x * seg_center
@@ -174,6 +174,28 @@ function M.issue_quick_move(state, selected, tx, tz, force_run, deploy_opts)
     state.order_status_time = 1.6
 end
 
+function M.issue_attack_order(state, selected, enemy_reg, charge)
+    if #selected == 0 or not enemy_reg or enemy_reg.alive_count <= 0 then return end
+    local all_archers = true
+    for _, reg in ipairs(selected) do
+        if reg.archetype ~= "archer" then all_archers = false end
+        regiment.issue_attack_order(reg, enemy_reg, charge)
+    end
+
+    if all_archers then
+        sfx.play_ui("ui_order", 0.55)
+        state.order_status_text = "FOCUS VOLLEY: " .. enemy_reg.name
+    elseif charge then
+        sfx.play_horn(0.42)
+        sfx.play_ui("ui_order", 0.55)
+        state.order_status_text = "CHARGE: " .. enemy_reg.name
+    else
+        sfx.play_ui("ui_order", 0.55)
+        state.order_status_text = "ATTACK: " .. enemy_reg.name
+    end
+    state.order_status_time = 1.8
+end
+
 function M.apply_stance_toggle(state, selected, kind)
     if #selected == 0 then return end
     if kind == "run" then
@@ -216,7 +238,7 @@ function M.apply_stance_toggle(state, selected, kind)
     sfx.play_ui("ui_switch", 0.50)
 end
 
-function M.update(state, selected, hud_blocked, deploy_opts)
+function M.update(state, selected, hud_blocked, deploy_opts, hovered_reg)
     local dt_u = engine.time.unscaled_dt()
     if state.order_status_time > 0.0 then
         state.order_status_time = math.max(0.0, state.order_status_time - dt_u)
@@ -236,8 +258,9 @@ function M.update(state, selected, hud_blocked, deploy_opts)
     if engine.input.is_pressed("halt")            then M.apply_stance_toggle(state, selected, "halt") end
 
     local wx, _, wz, has_world = engine.input.mouse_world()
-    local alt_down = engine.input.is_down("alt")
-    local now      = engine.time.unscaled_elapsed()
+    local alt_down  = engine.input.is_down("alt")
+    local deploying = deploy_opts and deploy_opts.active
+    local now       = engine.time.unscaled_elapsed()
 
     -- 1. Alt-Drag Locked Group Move
     if not hud_blocked and has_world and alt_down and not state.rmb_dragging and not state.alt_dragging then
@@ -264,18 +287,19 @@ function M.update(state, selected, hud_blocked, deploy_opts)
                 apply_unit_placement(g.reg, g.cx, g.cz, g.yaw_deg, g.cols, g.reg.stance_run, deploy_opts)
             end
             sfx.play_ui("ui_order", 0.55)
-            state.order_status_text = (deploy_opts and deploy_opts.active) and "LOCKED DEPLOY" or "LOCKED FORMATION ADVANCE"
+            state.order_status_text = deploying and "LOCKED DEPLOY" or "LOCKED FORMATION ADVANCE"
             state.order_status_time = 1.6
             state.ghosts = {}
         end
         return
     end
 
-    -- 2. Standard RMB Click / Double-Click / Hold+Drag Formation Ghosting
+    -- 2. Standard RMB Click (Enemy Attack OR Ground March) / Double-Click / Hold+Drag Formation
     if not hud_blocked and has_world and engine.input.is_pressed("rmb") then
         state.rmb_dragging = true
         state.rmb_start_x, state.rmb_start_z = wx, wz
         state.rmb_curr_x,  state.rmb_curr_z  = wx, wz
+        state.rmb_target_enemy = (not deploying and hovered_reg and not hovered_reg.is_player) and hovered_reg or nil
     end
 
     if state.rmb_dragging then
@@ -294,6 +318,9 @@ function M.update(state, selected, hud_blocked, deploy_opts)
 
         if engine.input.is_released("rmb") then
             state.rmb_dragging = false
+            local tgt_enemy = state.rmb_target_enemy
+            state.rmb_target_enemy = nil
+
             if drag_dist >= state.drag_min_world and #state.ghosts > 0 then
                 local force_run = engine.input.is_down("shift")
                 for _, g in ipairs(state.ghosts) do
@@ -301,7 +328,7 @@ function M.update(state, selected, hud_blocked, deploy_opts)
                     apply_unit_placement(g.reg, g.cx, g.cz, g.yaw_deg, g.cols, use_run, deploy_opts)
                 end
                 sfx.play_ui("ui_order", 0.55)
-                if force_run and not (deploy_opts and deploy_opts.active) then sfx.play_horn(0.32) end
+                if force_run and not deploying then sfx.play_horn(0.32) end
                 state.order_status_text = string.format("REFORM LINE (%d cols)", state.ghosts[1].cols)
                 state.order_status_time = 1.6
             else
@@ -310,7 +337,11 @@ function M.update(state, selected, hud_blocked, deploy_opts)
                     (state.rmb_curr_z - state.last_rmb_z) ^ 2
                 )
                 local is_double = ((now - state.last_rmb_time) <= 0.36) and (dprev < 5.0)
-                M.issue_quick_move(state, selected, state.rmb_curr_x, state.rmb_curr_z, is_double and true or nil, deploy_opts)
+                if tgt_enemy and tgt_enemy.alive_count > 0 and not deploying then
+                    M.issue_attack_order(state, selected, tgt_enemy, is_double and true or nil)
+                else
+                    M.issue_quick_move(state, selected, state.rmb_curr_x, state.rmb_curr_z, is_double and true or nil, deploy_opts)
+                end
                 state.last_rmb_time = now
                 state.last_rmb_x    = state.rmb_curr_x
                 state.last_rmb_z    = state.rmb_curr_z
