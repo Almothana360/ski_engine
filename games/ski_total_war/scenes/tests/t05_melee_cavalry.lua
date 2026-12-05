@@ -1,4 +1,4 @@
--- T05: Melee Clash, Spear Wall Bracing vs. Cavalry Shock & Persistent Fallen Bodies
+-- T05: Mass/Momentum Charges, Cavalry Trample Knockback, Braced Spear Impale & Organic Melee Scrum
 local tuning        = require("shared.tuning")
 local ui_skin       = require("shared.ui_skin")
 local sfx           = require("shared.sfx")
@@ -16,31 +16,30 @@ function scene:spawn_scenario()
     regiment.reset_ids()
     local regs = {}
 
-    -- Player Forces (South): Center Swords, Left Braced Spears, Right Flanking Knights + General
+    -- Player Forces (South): Center Swords (18m runway to build sprint charge!), Left Braced Spears, Right Flanking Knights + General
     local p_units = {
-        { archetype = "swordsman", x =   0.0, z =  12.0, yaw_deg = 180, name = "1st Swords",     control_group = 1 },
-        { archetype = "spearman",  x = -22.0, z =  13.0, yaw_deg = 180, name = "Iron Pikes",     control_group = 2 },
-        { archetype = "cavalry",   x =  26.0, z =  16.0, yaw_deg = 210, name = "Royal Lancers",  control_group = 3 },
-        { archetype = "general",   x =  10.0, z =  26.0, yaw_deg = 180, name = "Lord Commander", control_group = 4 },
+        { archetype = "swordsman", x =   0.0, z =  15.0, yaw_deg = 180, name = "1st Swords",     control_group = 1 },
+        { archetype = "spearman",  x = -24.0, z =  14.0, yaw_deg = 180, name = "Iron Pikes",     control_group = 2 },
+        { archetype = "cavalry",   x =  28.0, z =  18.0, yaw_deg = 215, name = "Royal Lancers",  control_group = 3 },
+        { archetype = "general",   x =  10.0, z =  28.0, yaw_deg = 180, name = "Lord Commander", control_group = 4 },
     }
     for _, d in ipairs(p_units) do
         d.faction = "player"
         regs[#regs + 1] = regiment.spawn(self.models, d)
     end
 
-    -- Enemy Forces (North): Center Guard, Left Charging Riders (aimed at braced spears!), Right Flank Blades
+    -- Enemy Forces (North): Center Guard (charges player swords), Left Riders (for spear brace test), Right Raider Blades (for knight flank test)
     local e_units = {
-        { archetype = "swordsman", x =   0.0, z = -12.0, yaw_deg = 0, name = "Crimson Guard" },
-        { archetype = "cavalry",   x = -22.0, z = -22.0, yaw_deg = 0, name = "Black Riders" },
-        { archetype = "swordsman", x =  18.0, z = -13.0, yaw_deg = 0, name = "Raider Blades" },
-        { archetype = "general",   x =   0.0, z = -28.0, yaw_deg = 0, name = "Enemy Warlord" },
+        { archetype = "swordsman", x =   0.0, z = -15.0, yaw_deg = 0, name = "Crimson Guard" },
+        { archetype = "cavalry",   x = -24.0, z = -22.0, yaw_deg = 0, name = "Black Riders" },
+        { archetype = "swordsman", x =  20.0, z = -14.0, yaw_deg = 0, name = "Raider Blades" },
+        { archetype = "general",   x =   0.0, z = -30.0, yaw_deg = 0, name = "Enemy Warlord" },
     }
     for _, d in ipairs(e_units) do
         d.faction = "enemy"
         regs[#regs + 1] = regiment.spawn(self.models, d)
     end
 
-    -- Pre-select Royal Lancers so player can immediately execute a flank charge
     regs[3].selected = true
     return regs
 end
@@ -52,6 +51,17 @@ function scene:trigger_enemy_cav_charge()
         regiment.issue_attack_order(riders, spears, true)
         sfx.play_horn(0.45)
         self.ord_state.order_status_text = "ENEMY CAVALRY CHARGING BRACED SPEARS!"
+        self.ord_state.order_status_time = 2.2
+    end
+end
+
+function scene:trigger_player_knight_charge()
+    local knights = self.regiments[3]
+    local raiders = self.regiments[7]
+    if knights and raiders and knights.alive_count > 0 and raiders.alive_count > 0 then
+        regiment.issue_attack_order(knights, raiders, true)
+        sfx.play_horn(0.48)
+        self.ord_state.order_status_text = "ROYAL LANCERS FULL CHARGE!"
         self.ord_state.order_status_time = 2.2
     end
 end
@@ -72,12 +82,13 @@ function scene:on_enter(params)
     self.combat_st = combat.new()
     self.selected  = selection.get_selected(self.regiments)
 
-    -- Start center infantry clash immediately so combat action begins on entry
-    regiment.issue_attack_order(self.regiments[1], self.regiments[5], false)
-    regiment.issue_attack_order(self.regiments[5], self.regiments[1], false)
+    -- Launch both center infantry units into a sprint charge slam right away!
+    regiment.issue_attack_order(self.regiments[1], self.regiments[5], true)
+    regiment.issue_attack_order(self.regiments[5], self.regiments[1], true)
 
     if self.headless_smoke then
         self:trigger_enemy_cav_charge()
+        self:trigger_player_knight_charge()
     end
 
     sfx.start_battlefield_wind()
@@ -152,27 +163,28 @@ function scene:on_draw_ui()
         self.ord_state,
         self.draw_st,
         nil,
-        "T05: MELEE & CAVALRY"
+        "T05: CHARGE PHYSICS"
     )
 
-    -- Combat event callout banner (Spear Wall Braced / Flank Shock / Charge Impact)
     if self.combat_st.banner_time > 0.0 and self.combat_st.banner_text ~= "" then
         local vw = engine.ui.virtual_size()
         engine.ui.label(self.combat_st.banner_text, vw * 0.5, 108, 18, self.combat_st.banner_color, "center", ui_skin.fonts.title)
     end
 
-    -- Test controls box below top-left badge
-    local ctrl = engine.ui.anchor_rect("top_left", 12, 92, 232, 118)
+    local ctrl = engine.ui.anchor_rect("top_left", 12, 92, 238, 152)
     self.hud.hud_rects[#self.hud.hud_rects + 1] = ctrl
     engine.ui.panel(ctrl)
-    if engine.ui.button({ x = ctrl.x + 12, y = ctrl.y + 10, w = 208, h = 28 }, "Trigger Enemy Cav Charge", { font = ui_skin.fonts.header }) then
+    if engine.ui.button({ x = ctrl.x + 12, y = ctrl.y + 10, w = 214, h = 28 }, "Charge Knights vs Foot", { font = ui_skin.fonts.header }) then
+        self:trigger_player_knight_charge()
+    end
+    if engine.ui.button({ x = ctrl.x + 12, y = ctrl.y + 44, w = 214, h = 28 }, "Enemy Cav vs Braced Spears", { font = ui_skin.fonts.header }) then
         self:trigger_enemy_cav_charge()
     end
-    if engine.ui.button({ x = ctrl.x + 12, y = ctrl.y + 44, w = 208, h = 28 }, "Reset Melee Clash", { font = ui_skin.fonts.header }) then
+    if engine.ui.button({ x = ctrl.x + 12, y = ctrl.y + 78, w = 214, h = 28 }, "Reset Charge Arena", { font = ui_skin.fonts.header }) then
         sfx.play_ui("ui_click")
         engine.scene.reload()
     end
-    if engine.ui.button({ x = ctrl.x + 12, y = ctrl.y + 78, w = 208, h = 28 }, "Next: T06 Archers", { font = ui_skin.fonts.header }) then
+    if engine.ui.button({ x = ctrl.x + 12, y = ctrl.y + 112, w = 214, h = 28 }, "Next: T06 Archers", { font = ui_skin.fonts.header }) then
         sfx.play_ui("ui_order")
         engine.scene.load("t06_archers_volleys")
     end
