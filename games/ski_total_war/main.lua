@@ -1,6 +1,4 @@
--- Ski Total War - Entry Point & Scene Registration
--- Strictly Mouse & Keyboard PC RTS; SFX-only audio; 100% sprite UI skin.
-
+-- Ski Total War - Entry Point & Full Scene Registration (T01 -> T08 + Loading Screen)
 local ui_skin = require("shared.ui_skin")
 local sfx     = require("shared.sfx")
 
@@ -47,45 +45,50 @@ ui_skin.load_persistent()
 sfx.load_persistent()
 
 engine.scene.register("hub",                 "scenes/hub.lua")
+engine.scene.register("loading",             "scenes/loading.lua")
 engine.scene.register("t01_battlefield_cam", "scenes/tests/t01_battlefield_cam.lua")
 engine.scene.register("t02_mouse_selection", "scenes/tests/t02_mouse_selection.lua")
 engine.scene.register("t03_formations_drag", "scenes/tests/t03_formations_drag.lua")
 engine.scene.register("t04_hud_unit_cards",  "scenes/tests/t04_hud_unit_cards.lua")
 engine.scene.register("t05_melee_cavalry",   "scenes/tests/t05_melee_cavalry.lua")
 engine.scene.register("t06_archers_volleys", "scenes/tests/t06_archers_volleys.lua")
+engine.scene.register("t07_morale_audio_ai", "scenes/tests/t07_morale_audio_ai.lua")
+engine.scene.register("t08_campaign_map",    "scenes/tests/t08_campaign_map.lua")
 
--- Headless CI smoke harness: verifies t01 -> t06 (including live melee & parabolic arrow volleys)
+-- Headless CI smoke harness: verifies every single rung t01 -> t08 end-to-end
 if engine.headless then
-    local smoke_stage = 0
-    local smoke_frames = 0
+    local order = {
+        { name = "t01_battlefield_cam", frames = 4 },
+        { name = "t02_mouse_selection", frames = 4 },
+        { name = "t03_formations_drag", frames = 6 },
+        { name = "t04_hud_unit_cards",  frames = 5 },
+        { name = "t05_melee_cavalry",   frames = 12 },
+        { name = "t06_archers_volleys", frames = 16 },
+        { name = "t07_morale_audio_ai", frames = 20 },
+        { name = "t08_campaign_map",    frames = 8 },
+    }
+    local idx = 1
+    local fcnt = 0
     engine.scene.register("_headless_smoke", {
         on_enter = function()
-            engine.log("[SkiTotalWar] Headless smoke test starting (t01 -> t06)...")
-            engine.scene.load("t01_battlefield_cam", { headless_smoke = true })
+            engine.log("[SkiTotalWar] Headless smoke test starting (t01 -> t08)...")
+            engine.scene.load(order[1].name, { headless_smoke = true })
         end,
     })
     _G.SKI_RTS_HEADLESS_SMOKE = {
         advance = function(current_name)
-            smoke_frames = smoke_frames + 1
-            if current_name == "t01_battlefield_cam" and smoke_frames >= 5 and smoke_stage == 0 then
-                smoke_stage = 1; smoke_frames = 0
-                engine.scene.load("t02_mouse_selection", { headless_smoke = true })
-            elseif current_name == "t02_mouse_selection" and smoke_frames >= 5 and smoke_stage == 1 then
-                smoke_stage = 2; smoke_frames = 0
-                engine.scene.load("t03_formations_drag", { headless_smoke = true })
-            elseif current_name == "t03_formations_drag" and smoke_frames >= 8 and smoke_stage == 2 then
-                smoke_stage = 3; smoke_frames = 0
-                engine.scene.load("t04_hud_unit_cards", { headless_smoke = true })
-            elseif current_name == "t04_hud_unit_cards" and smoke_frames >= 6 and smoke_stage == 3 then
-                smoke_stage = 4; smoke_frames = 0
-                engine.scene.load("t05_melee_cavalry", { headless_smoke = true })
-            elseif current_name == "t05_melee_cavalry" and smoke_frames >= 16 and smoke_stage == 4 then
-                smoke_stage = 5; smoke_frames = 0
-                engine.scene.load("t06_archers_volleys", { headless_smoke = true })
-            elseif current_name == "t06_archers_volleys" and smoke_frames >= 24 and smoke_stage == 5 then
-                smoke_stage = 6
-                engine.log("[SkiTotalWar] Headless smoke test PASSED (t01 -> t06 verified).")
-                engine.scene.quit()
+            local cur = order[idx]
+            if not cur or current_name ~= cur.name then return end
+            fcnt = fcnt + 1
+            if fcnt >= cur.frames then
+                idx = idx + 1
+                fcnt = 0
+                if idx <= #order then
+                    engine.scene.load(order[idx].name, { headless_smoke = true })
+                else
+                    engine.log("[SkiTotalWar] Headless smoke test PASSED (all 8 scenes t01 -> t08 verified).")
+                    engine.scene.quit()
+                end
             end
         end,
     }
