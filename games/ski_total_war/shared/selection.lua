@@ -1,5 +1,5 @@
 -- Production PC RTS Mouse Selection & Control Group Controller
--- Supports: LMB click, marquee drag (live highlight), Shift toggle, Ctrl/double-click same-type, 1-6 groups
+-- Fixes close-up picking: tests full-body feet-to-head screen hitboxes on every living soldier!
 local ui_skin = require("shared.ui_skin")
 local sfx     = require("shared.sfx")
 
@@ -25,27 +25,63 @@ local function dist_xz(ax, az, bx, bz)
     return math.sqrt(dx * dx + dz * dz)
 end
 
--- Finds the closest regiment under mouse world ray or screen banner
+-- Tests full vertical body (feet -> head/shoulders/weapon) of every living soldier in screen space,
+-- plus floating regiment banners and ground footprint fallback.
 function M.pick_regiment_at_mouse(regiments, mx, my, wx, wz, has_world)
     local best = nil
-    local best_score = 1e9
+    local best_depth = 1e9
+    local cam_x, cam_y, cam_z = engine.camera.get_position()
 
-    -- 1. Check screen-space proximity to regiment banner / center first (generous & crisp)
+    -- 1. Per-soldier full-body vertical screen-space hitbox (works cleanly at max eye-level zoom!)
     for _, reg in ipairs(regiments) do
         if reg.alive_count > 0 then
-            local vis, sx, sy = engine.camera.world_to_screen(reg.x, reg.y + 1.4, reg.z)
-            if vis then
-                local d2 = (sx - mx) * (sx - mx) + (sy - my) * (sy - my)
-                if d2 < 46.0 * 46.0 and d2 < best_score then
-                    best_score = d2
-                    best = reg
+            local h_world = (reg.arch and reg.arch.hit_height) or 2.1
+            local r_ratio = ((reg.arch and reg.arch.hit_radius) or 0.55) / math.max(0.5, h_world)
+
+            for _, s in ipairs(reg.soldiers) do
+                if s.alive then
+                    local vis_b, bx, by = engine.camera.world_to_screen(s.x, s.y, s.z)
+                    local vis_t, tx, ty = engine.camera.world_to_screen(s.x, s.y + h_world, s.z)
+                    if vis_b and vis_t then
+                        local top_y = math.min(by, ty) - 6.0
+                        local bot_y = math.max(by, ty) + 4.0
+                        local h_px  = math.max(14.0, bot_y - top_y)
+                        local half_w = math.max(10.0, h_px * r_ratio * 0.85)
+                        local cx = 0.5 * (bx + tx)
+
+                        if mx >= (cx - half_w) and mx <= (cx + half_w) and my >= top_y and my <= bot_y then
+                            local d2 = (s.x - cam_x) ^ 2 + (s.y - cam_y) ^ 2 + (s.z - cam_z) ^ 2
+                            if d2 < best_depth then
+                                best_depth = d2
+                                best = reg
+                            end
+                        end
+                    end
                 end
             end
         end
     end
     if best then return best end
 
-    -- 2. Fallback to ground footprint radius check
+    -- 2. Check floating regiment banner badge
+    local best_score = 1e9
+    for _, reg in ipairs(regiments) do
+        if reg.alive_count > 0 then
+            local vis, sx, sy = engine.camera.world_to_screen(reg.x, reg.y + 3.4, reg.z)
+            if vis then
+                if math.abs(mx - sx) <= 44.0 and my >= (sy - 36.0) and my <= (sy + 6.0) then
+                    local d2 = (sx - mx) ^ 2 + (sy - my) ^ 2
+                    if d2 < best_score then
+                        best_score = d2
+                        best = reg
+                    end
+                end
+            end
+        end
+    end
+    if best then return best end
+
+    -- 3. Ground footprint radius fallback (helpful in Bird's-Eye view)
     if has_world then
         for _, reg in ipairs(regiments) do
             if reg.alive_count > 0 then
@@ -85,6 +121,23 @@ function M.select_same_type(regiments, archetype, additive)
     end
 end
 
+-- Checks if any living soldier (or center) of a regiment falls inside screen marquee box
+local function regiment_in_marquee(reg, x0, y0, x1, y1)
+    local vis, sx, sy = engine.camera.world_to_screen(reg.x, reg.y + 1.1, reg.z)
+    if vis and sx >= x0 and sx <= x1 and sy >= y0 and sy <= y1 then
+        return true
+    end
+    for _, s in ipairs(reg.soldiers) do
+        if s.alive then
+            local sv, ssx, ssy = engine.camera.world_to_screen(s.x, s.y + 1.0, s.z)
+            if sv and ssx >= x0 and ssx <= x1 and ssy >= y0 and ssy <= y1 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 function M.update(state, regiments, hud_blocked)
     local mx, my = engine.input.mouse_pos()
     local wx, _, wz, has_world = engine.input.mouse_world()
@@ -94,7 +147,6 @@ function M.update(state, regiments, hud_blocked)
 
     state.tactical_peek = engine.input.is_down("space")
 
-    -- Clear transient hover flags
     for _, reg in ipairs(regiments) do
         reg.hovered = false
     end
@@ -107,7 +159,6 @@ function M.update(state, regiments, hud_blocked)
         end
     end
 
-    -- Start LMB press / marquee
     if not hud_blocked and engine.input.is_pressed("lmb") then
         state.dragging     = true
         state.drag_start_x = mx
@@ -116,7 +167,6 @@ function M.update(state, regiments, hud_blocked)
         state.drag_curr_y  = my
     end
 
-    -- Active marquee drag: live-highlight friendly regiments inside screen box
     if state.dragging and engine.input.is_down("lmb") then
         state.drag_curr_x = mx
         state.drag_curr_y = my
@@ -128,24 +178,19 @@ function M.update(state, regiments, hud_blocked)
             local y0 = math.min(state.drag_start_y, state.drag_curr_y)
             local y1 = math.max(state.drag_start_y, state.drag_curr_y)
             for _, reg in ipairs(regiments) do
-                if reg.is_player and reg.alive_count > 0 then
-                    local vis, sx, sy = engine.camera.world_to_screen(reg.x, reg.y + 1.0, reg.z)
-                    if vis and sx >= x0 and sx <= x1 and sy >= y0 and sy <= y1 then
-                        reg.hovered = true
-                    end
+                if reg.is_player and reg.alive_count > 0 and regiment_in_marquee(reg, x0, y0, x1, y1) then
+                    reg.hovered = true
                 end
             end
         end
     end
 
-    -- Release LMB: finalize click or marquee box
     if state.dragging and engine.input.is_released("lmb") then
         state.dragging = false
         local dx = math.abs(state.drag_curr_x - state.drag_start_x)
         local dy = math.abs(state.drag_curr_y - state.drag_start_y)
 
         if dx >= state.drag_threshold or dy >= state.drag_threshold then
-            -- Marquee selection
             local x0 = math.min(state.drag_start_x, state.drag_curr_x)
             local x1 = math.max(state.drag_start_x, state.drag_curr_x)
             local y0 = math.min(state.drag_start_y, state.drag_curr_y)
@@ -154,17 +199,13 @@ function M.update(state, regiments, hud_blocked)
             if not shift_down then M.clear_selection(regiments) end
             local hits = 0
             for _, reg in ipairs(regiments) do
-                if reg.is_player and reg.alive_count > 0 then
-                    local vis, sx, sy = engine.camera.world_to_screen(reg.x, reg.y + 1.0, reg.z)
-                    if vis and sx >= x0 and sx <= x1 and sy >= y0 and sy <= y1 then
-                        reg.selected = true
-                        hits = hits + 1
-                    end
+                if reg.is_player and reg.alive_count > 0 and regiment_in_marquee(reg, x0, y0, x1, y1) then
+                    reg.selected = true
+                    hits = hits + 1
                 end
             end
             if hits > 0 then sfx.play_ui("ui_click", 0.50) end
         else
-            -- Single / Double / Ctrl / Shift Click
             local picked = state.hovered_reg
             if picked and picked.is_player then
                 local is_double = (state.last_click_reg == picked) and ((now - state.last_click_time) <= 0.34)
@@ -187,7 +228,6 @@ function M.update(state, regiments, hud_blocked)
         end
     end
 
-    -- Tab selects all friendly regiments
     if engine.input.is_pressed("select_all") then
         for _, reg in ipairs(regiments) do
             if reg.is_player and reg.alive_count > 0 then
@@ -197,7 +237,6 @@ function M.update(state, regiments, hud_blocked)
         sfx.play_ui("ui_switch", 0.50)
     end
 
-    -- Number keys 1..6: Ctrl+N assigns control group; N recalls group (double-tap jumps camera)
     for g = 1, 6 do
         if engine.input.is_pressed("group_" .. g) then
             if ctrl_down then
@@ -234,7 +273,6 @@ function M.update(state, regiments, hud_blocked)
         end
     end
 
-    -- Contextual Sprite Cursor
     local sel = M.get_selected(regiments)
     if hud_blocked or state.dragging then
         ui_skin.set_cursor("pointer")

@@ -40,6 +40,7 @@ function scene:on_update(dt)
 end
 
 function scene:on_draw_ui()
+    engine.ui.set_focus(-1)
     local vw, vh = engine.ui.virtual_size()
     engine.ui.dim_backdrop(0.45)
 

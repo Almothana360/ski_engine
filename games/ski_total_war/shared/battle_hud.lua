@@ -1,12 +1,14 @@
 -- Production Total War Battle HUD (100% Asset-Driven Sprite UI)
--- Includes: Balance of Power + Speed Controls, Clickable Minimap, Elevating Unit Cards
--- (with double-click camera jump), and Contextual Stance Tray.
-local tuning    = require("shared.tuning")
-local ui_skin   = require("shared.ui_skin")
-local sfx       = require("shared.sfx")
-local regiment  = require("shared.regiment")
-local selection = require("shared.selection")
-local orders    = require("shared.orders")
+-- Includes: Balance of Power + Speed Controls, Clickable Minimap + Bird's-Eye & Marker tools,
+-- Elevating Unit Cards (double-click jump), Hideable Selected Unit Stats Panel, and Stance Tray.
+local tuning        = require("shared.tuning")
+local ui_skin       = require("shared.ui_skin")
+local sfx           = require("shared.sfx")
+local regiment      = require("shared.regiment")
+local selection     = require("shared.selection")
+local orders        = require("shared.orders")
+local battlefield   = require("shared.battlefield")
+local tactical_draw = require("shared.tactical_draw")
 
 local M = {}
 
@@ -18,6 +20,7 @@ function M.new()
         last_card_click_id   = nil,
         last_card_click_time = -10.0,
         minimap_dragging     = false,
+        show_stats_panel     = true, -- Toggleable with [I] or Hide/Show button
     }
 end
 
@@ -47,13 +50,22 @@ function M.toggle_pause(hud)
     sfx.play_ui("ui_switch", 0.48)
 end
 
--- Computes total army power & headcounts for Balance of Power bar
+function M.toggle_birdseye()
+    local rts = engine.camera.get_rts()
+    if battlefield.is_birdseye(rts) then
+        engine.camera.set_rts({ altitude = tuning.camera_battle.tactical_altitude })
+    else
+        engine.camera.set_rts({ altitude = tuning.camera_battle.birdseye_altitude })
+    end
+    sfx.play_ui("ui_switch", 0.45)
+end
+
 local function compute_balance(regiments)
     local p_men, e_men = 0, 0
     local p_pwr, e_pwr = 0.0, 0.0
     for _, r in ipairs(regiments) do
         if r.alive_count > 0 then
-            local w = (r.archetype == "cavalry") and 2.2 or 1.0
+            local w = (r.archetype == "general") and 2.8 or ((r.archetype == "cavalry") and 2.2 or 1.0)
             local pwr = r.alive_count * w * (0.4 + 0.6 * regiment.get_hp_ratio(r))
             if r.is_player then
                 p_men = p_men + r.alive_count
@@ -69,17 +81,17 @@ local function compute_balance(regiments)
     return ratio, p_men, e_men
 end
 
--- 1. Top-Center Balance of Power & Speed Controls (Pause / 0.5x / 1x / 2x)
-function M.draw_top_bar(hud, regiments, order_state)
+-- 1. Top-Center Balance of Power & Speed Controls (or Deployment Start Battle Bar)
+function M.draw_top_bar(hud, regiments, order_state, deploy_opts)
     local ratio, p_men, e_men = compute_balance(regiments)
+    local deploying = deploy_opts and deploy_opts.active
 
-    local bar_w, bar_h = 420, 74
+    local bar_w, bar_h = 430, 76
     local box = engine.ui.anchor_rect("top_center", 0, 10, bar_w, bar_h)
     hud.hud_rects[#hud.hud_rects + 1] = box
     engine.ui.panel(box)
 
-    -- Balance of Power bar (Blue left vs Red right using sprite fill)
-    local bp = { x = box.x + 18, y = box.y + 12, w = bar_w - 36, h = 16 }
+    local bp = { x = box.x + 18, y = box.y + 11, w = bar_w - 36, h = 16 }
     engine.ui.panel(bp, { tint = { 185, 170, 140, 255 } })
     local inner_x = bp.x + 3
     local inner_y = bp.y + 3
@@ -93,36 +105,40 @@ function M.draw_top_bar(hud, regiments, order_state)
         if inner_w - split_w > 1 then
             engine.ui.image(ui_skin.tex.bar_fill, { x = inner_x + split_w, y = inner_y, w = inner_w - split_w, h = inner_h }, tuning.colors.enemy_primary)
         end
-        -- Gold center balance divider pip
         engine.ui.image(ui_skin.tex.bar_fill, { x = inner_x + split_w - 1, y = inner_y - 1, w = 3, h = inner_h + 2 }, tuning.colors.gold)
     end
 
-    engine.ui.label("BLUE  " .. tostring(p_men), bp.x + 4, bp.y + 18, 13, { 155, 208, 255, 255 }, "left", ui_skin.fonts.header)
-    engine.ui.label(tostring(e_men) .. "  RED",  bp.x + bp.w - 4, bp.y + 18, 13, { 255, 152, 148, 255 }, "right", ui_skin.fonts.header)
+    engine.ui.label("BLUE  " .. tostring(p_men), bp.x + 4, bp.y + 18, 12, { 155, 208, 255, 255 }, "left", ui_skin.fonts.header)
+    engine.ui.label(tostring(e_men) .. "  RED",  bp.x + bp.w - 4, bp.y + 18, 12, { 255, 152, 148, 255 }, "right", ui_skin.fonts.header)
 
-    -- Speed control buttons: II (0x), 0.5x, 1x, 2x
-    local speeds = {
-        { label = "II",   val = 0.0 },
-        { label = "0.5x", val = 0.5 },
-        { label = "1x",   val = 1.0 },
-        { label = "2x",   val = 2.0 },
-    }
-    local bw, bh, gap = 54, 26, 6
-    local total_bw = #speeds * bw + (#speeds - 1) * gap
-    local sx = box.x + (bar_w - total_bw) * 0.5
-    local sy = box.y + 38
+    if deploying then
+        local start_r = { x = box.x + (bar_w - 190) * 0.5, y = box.y + 37, w = 190, h = 30 }
+        if engine.ui.button(start_r, "START BATTLE", { font = ui_skin.fonts.header }) then
+            if deploy_opts.on_start then deploy_opts.on_start() end
+        end
+    else
+        local speeds = {
+            { label = "II",   val = 0.0 },
+            { label = "0.5x", val = 0.5 },
+            { label = "1x",   val = 1.0 },
+            { label = "2x",   val = 2.0 },
+        }
+        local bw, bh, gap = 54, 26, 6
+        local total_bw = #speeds * bw + (#speeds - 1) * gap
+        local sx = box.x + (bar_w - total_bw) * 0.5
+        local sy = box.y + 39
 
-    for i, sp in ipairs(speeds) do
-        local r = { x = sx + (i - 1) * (bw + gap), y = sy, w = bw, h = bh }
-        local active = (math.abs(hud.speed_scale - sp.val) < 0.05)
-        local lbl = active and ("[" .. sp.label .. "]") or sp.label
-        if engine.ui.button(r, lbl, { font = ui_skin.fonts.header }) then
-            M.set_speed(hud, sp.val)
-            sfx.play_ui("ui_switch", 0.48)
+        for i, sp in ipairs(speeds) do
+            local r = { x = sx + (i - 1) * (bw + gap), y = sy, w = bw, h = bh }
+            local active = (math.abs(hud.speed_scale - sp.val) < 0.05)
+            local lbl = active and ("[" .. sp.label .. "]") or sp.label
+            if engine.ui.button(r, lbl, { font = ui_skin.fonts.header }) then
+                M.set_speed(hud, sp.val)
+                sfx.play_ui("ui_switch", 0.48)
+            end
         end
     end
 
-    -- Subtle floating order confirmation banner right below the top bar
     if order_state and order_state.order_status_time > 0.0 and order_state.order_status_text ~= "" then
         local vw = engine.ui.virtual_size()
         engine.ui.label(order_state.order_status_text, vw * 0.5, box.y + bar_h + 6, 15,
@@ -130,20 +146,22 @@ function M.draw_top_bar(hud, regiments, order_state)
     end
 end
 
--- 2. Top-Right Clickable Minimap (LMB jump/drag camera; RMB quick-march selected units)
-function M.draw_minimap(hud, regiments, selected, order_state)
+-- 2. Top-Right Clickable Minimap + Bird's-Eye View [V] & Multiplayer Marker [M] buttons
+function M.draw_minimap(hud, regiments, selected, order_state, draw_state, deploy_opts)
     local map_sz = 166
-    local frame_w, frame_h = map_sz + 20, map_sz + 38
+    local frame_w, frame_h = map_sz + 20, map_sz + 74
     local box = engine.ui.anchor_rect("top_right", 12, 10, frame_w, frame_h)
     hud.hud_rects[#hud.hud_rects + 1] = box
     engine.ui.panel(box)
 
-    engine.ui.label("TACTICAL MAP", box.x + frame_w * 0.5, box.y + 7, 12, tuning.colors.gold, "center", ui_skin.fonts.header)
+    local rts = engine.camera.get_rts()
+    local is_be = battlefield.is_birdseye(rts)
+    engine.ui.label(is_be and "BIRD'S-EYE PLAN" or "TACTICAL MAP",
+                    box.x + frame_w * 0.5, box.y + 7, 12, tuning.colors.gold, "center", ui_skin.fonts.header)
 
     local inner = { x = box.x + 10, y = box.y + 26, w = map_sz, h = map_sz }
     local fill_tex = ui_skin.tex.bar_fill
 
-    -- Muted olive terrain canvas + subtle quadrant gridlines (100% sprite textures)
     if fill_tex then
         engine.ui.image(fill_tex, inner, { 52, 66, 44, 240 })
         engine.ui.image(fill_tex, { x = inner.x + map_sz * 0.5, y = inner.y, w = 1, h = map_sz }, { 195, 185, 145, 45 })
@@ -151,17 +169,15 @@ function M.draw_minimap(hud, regiments, selected, order_state)
     end
 
     if ui_skin.tex.compass_rose then
-        engine.ui.image(ui_skin.tex.compass_rose, { x = inner.x + map_sz - 30, y = inner.y + 4, w = 26, h = 26 }, { 255, 240, 200, 120 })
+        engine.ui.image(ui_skin.tex.compass_rose, { x = inner.x + map_sz - 28, y = inner.y + 4, w = 24, h = 24 }, { 255, 240, 200, 120 })
     end
 
     local size_x = tuning.battlefield.size_x
     local size_z = tuning.battlefield.size_z
 
     local function world_to_map(wx, wz)
-        local nx = (wx / size_x) + 0.5
-        local nz = (wz / size_z) + 0.5
-        nx = math.max(0.02, math.min(0.98, nx))
-        nz = math.max(0.02, math.min(0.98, nz))
+        local nx = math.max(0.02, math.min(0.98, (wx / size_x) + 0.5))
+        local nz = math.max(0.02, math.min(0.98, (wz / size_z) + 0.5))
         return inner.x + nx * inner.w, inner.y + nz * inner.h
     end
 
@@ -171,32 +187,44 @@ function M.draw_minimap(hud, regiments, selected, order_state)
         return (nx - 0.5) * size_x, (nz - 0.5) * size_z
     end
 
-    -- Draw live regiment pips on minimap
     if fill_tex then
         for _, reg in ipairs(regiments) do
             if reg.alive_count > 0 then
                 local px, py = world_to_map(reg.x, reg.z)
                 local col = reg.is_player
-                    and (reg.selected and { 255, 224, 92, 255 } or { 72, 152, 248, 245 })
+                    and (reg.selected and { 255, 224, 92, 255 }
+                         or (reg.is_general and { 248, 204, 72, 255 } or { 72, 152, 248, 245 }))
                     or  { 226, 66, 62, 245 }
-                local pw = (reg.archetype == "cavalry") and 9 or 8
-                local ph = 5
+                local pw = reg.is_general and 10 or 8
+                local ph = reg.is_general and 7 or 5
                 engine.ui.image(fill_tex, { x = px - pw * 0.5, y = py - ph * 0.5, w = pw, h = ph }, col)
             end
         end
 
-        -- Draw current camera target indicator box
         local tx, _, tz = engine.camera.get_target()
         local cx, cy = world_to_map(tx, tz)
-        local rts = engine.camera.get_rts()
-        local box_s = 12 + (rts.zoom_t or 0.3) * 18
+        local box_s = math.min(map_sz - 6, 12 + (rts.zoom_t or 0.3) * 34)
         engine.ui.image(fill_tex, { x = cx - box_s * 0.5, y = cy - box_s * 0.5, w = box_s, h = 1.5 }, tuning.colors.parchment)
         engine.ui.image(fill_tex, { x = cx - box_s * 0.5, y = cy + box_s * 0.5, w = box_s, h = 1.5 }, tuning.colors.parchment)
         engine.ui.image(fill_tex, { x = cx - box_s * 0.5, y = cy - box_s * 0.5, w = 1.5, h = box_s }, tuning.colors.parchment)
         engine.ui.image(fill_tex, { x = cx + box_s * 0.5, y = cy - box_s * 0.5, w = 1.5, h = box_s }, tuning.colors.parchment)
     end
 
-    -- Handle Minimap LMB jump/drag & RMB quick march
+    -- Tactical buttons below minimap: Bird's-Eye [V] + Plan Marker [M]
+    local btn_y = inner.y + map_sz + 8
+    local be_rect = { x = box.x + 10, y = btn_y, w = 80, h = 28 }
+    if engine.ui.button(be_rect, is_be and "[V] Close" or "[V] Map", { font = ui_skin.fonts.header }) then
+        M.toggle_birdseye()
+    end
+
+    if draw_state then
+        local mk_rect = { x = box.x + 96, y = btn_y, w = 80, h = 28 }
+        local mk_lbl  = draw_state.enabled and "[M] Draw*" or "[M] Draw"
+        if engine.ui.button(mk_rect, mk_lbl, { font = ui_skin.fonts.header }) then
+            tactical_draw.toggle(draw_state)
+        end
+    end
+
     local hovered = engine.ui.is_hovered(inner)
     local sc = engine.ui.scale()
     if sc <= 0.001 then sc = 1.0 end
@@ -215,7 +243,7 @@ function M.draw_minimap(hud, regiments, selected, order_state)
         end
     elseif hovered and engine.input.is_pressed("rmb") and selected and #selected > 0 and order_state then
         local wx, wz = map_to_world(vmx, vmy)
-        orders.issue_quick_move(order_state, selected, wx, wz, nil)
+        orders.issue_quick_move(order_state, selected, wx, wz, nil, deploy_opts)
     end
 end
 
@@ -227,8 +255,8 @@ function M.draw_unit_card_strip(hud, regiments)
     end
     if #player_regs == 0 then return end
 
-    local card_w, card_h, gap = 82, 114, 8
-    local strip_w = #player_regs * card_w + math.max(0, #player_regs - 1) * gap + 24
+    local card_w, card_h, gap = 80, 112, 7
+    local strip_w = #player_regs * card_w + math.max(0, #player_regs - 1) * gap + 22
     local tray = engine.ui.anchor_rect("bottom_center", 0, 10, strip_w, card_h + 20)
     hud.hud_rects[#hud.hud_rects + 1] = tray
     engine.ui.panel(tray)
@@ -239,34 +267,32 @@ function M.draw_unit_card_strip(hud, regiments)
 
     for i, reg in ipairs(player_regs) do
         local cr = {
-            x = tray.x + 12 + (i - 1) * (card_w + gap),
+            x = tray.x + 11 + (i - 1) * (card_w + gap),
             y = tray.y + 10,
             w = card_w,
             h = card_h,
         }
+        local badge = reg.is_general and "GEN" or (reg.control_group and tostring(reg.control_group) or "")
         local clicked, hovered = engine.ui.unit_card(cr, {
             portrait     = ui_skin.get_icon(reg.arch.portrait_key),
-            label        = reg.control_group and tostring(reg.control_group) or "",
+            label        = badge,
             count_text   = tostring(reg.alive_count),
             hp           = regiment.get_hp_ratio(reg),
             morale       = reg.morale / math.max(1, reg.max_morale),
             hp_color     = tuning.colors.hp_green,
             morale_color = tuning.colors.morale_gold,
-            accent       = tuning.colors.player_primary,
+            accent       = reg.is_general and tuning.colors.gold or tuning.colors.player_primary,
             selected     = reg.selected,
             routing      = reg.routing,
             enabled      = (reg.alive_count > 0),
             font         = ui_skin.fonts.header,
         })
 
-        if hovered then
-            reg.hovered = true
-        end
+        if hovered then reg.hovered = true end
 
         if clicked then
             local is_double = (hud.last_card_click_id == reg.id) and ((now - hud.last_card_click_time) <= 0.36)
             if is_double then
-                -- Double-click on unit card: focus selection & smoothly jump camera to unit!
                 if not shift_down then selection.clear_selection(regiments) end
                 reg.selected = true
                 engine.camera.jump_to(reg.x, reg.z, false)
@@ -291,7 +317,98 @@ function M.draw_unit_card_strip(hud, regiments)
     end
 end
 
--- 4. Bottom-Left Contextual Stance Tray (Walk/Run, Guard, Skirmish, Fire-at-Will, Halt)
+-- 4. Hideable Selected Unit Stats Panel (Anchored bottom-left above Stance Tray; toggle with [I] or button)
+function M.draw_unit_stats_panel(hud, selected, hovered_reg)
+    local focus = (selected and selected[1]) or hovered_reg
+    local panel_w = 310
+
+    if not hud.show_stats_panel then
+        local tab = engine.ui.anchor_rect("bottom_left", 12, 112, 134, 30)
+        hud.hud_rects[#hud.hud_rects + 1] = tab
+        if engine.ui.button(tab, "[I] Show Stats", { font = ui_skin.fonts.header }) then
+            hud.show_stats_panel = true
+            sfx.play_ui("ui_switch", 0.45)
+        end
+        return
+    end
+
+    if not focus then return end
+
+    local arch    = focus.arch
+    local is_gen  = focus.is_general
+    local panel_h = is_gen and 236 or 194
+    local box     = engine.ui.anchor_rect("bottom_left", 12, 112, panel_w, panel_h)
+    hud.hud_rects[#hud.hud_rects + 1] = box
+    engine.ui.panel(box)
+
+    -- Header + Hide button
+    local title = focus.name .. (is_gen and "  [GENERAL]" or "")
+    engine.ui.label(title, box.x + 14, box.y + 10, 14,
+                    is_gen and tuning.colors.gold or tuning.colors.parchment,
+                    "left", ui_skin.fonts.header)
+
+    local hide_r = { x = box.x + panel_w - 64, y = box.y + 8, w = 52, h = 22 }
+    if engine.ui.button(hide_r, "Hide", { font = ui_skin.fonts.header }) then
+        hud.show_stats_panel = false
+        sfx.play_ui("ui_switch", 0.45)
+    end
+
+    -- Portrait thumbnail + Headcount & HP/Morale bars
+    local portrait = ui_skin.get_icon(arch.portrait_key)
+    if portrait then
+        engine.ui.image(portrait, { x = box.x + 14, y = box.y + 36, w = 58, h = 68 }, { 255, 255, 255, 255 })
+    end
+
+    local bx = box.x + 82
+    local bw = panel_w - 96
+    engine.ui.label(string.format("%s   |   Men: %d / %d", arch.name, focus.alive_count, focus.max_count),
+                    bx, box.y + 36, 13, tuning.colors.gold_soft, "left", ui_skin.fonts.body)
+
+    local hp_r  = regiment.get_hp_ratio(focus)
+    local mor_r = focus.morale / math.max(1, focus.max_morale)
+    engine.ui.progress_bar({ x = bx, y = box.y + 58, w = bw, h = 16 }, hp_r, {
+        fill_color = tuning.colors.hp_green,
+        text       = string.format("HP  %d%%", math.floor(hp_r * 100 + 0.5)),
+        font       = ui_skin.fonts.header,
+    })
+    engine.ui.progress_bar({ x = bx, y = box.y + 80, w = bw, h = 16 }, mor_r, {
+        fill_color = tuning.colors.morale_gold,
+        text       = string.format("Morale  %d", math.floor(focus.morale + 0.5)),
+        font       = ui_skin.fonts.header,
+    })
+
+    -- 2-column combat stats readout
+    local sy = box.y + 114
+    local col2 = box.x + 164
+    engine.ui.label("Attack:  " .. tostring(arch.attack),   box.x + 16, sy,      14, tuning.colors.parchment, "left", ui_skin.fonts.body)
+    engine.ui.label("Defense: " .. tostring(arch.defense),  col2,       sy,      14, tuning.colors.parchment, "left", ui_skin.fonts.body)
+    engine.ui.label(string.format("Speed:   %.1f / %.1f", arch.walk_speed, arch.run_speed),
+                    box.x + 16, sy + 22, 14, tuning.colors.parchment, "left", ui_skin.fonts.body)
+    local bonus_txt = arch.charge_bonus and ("Charge:  +" .. tostring(arch.charge_bonus))
+                   or (arch.anti_cav_mult and ("Anti-Cav: x" .. tostring(arch.anti_cav_mult))
+                   or ("Range:   " .. tostring(arch.range) .. "m"))
+    engine.ui.label(bonus_txt, col2, sy + 22, 14, tuning.colors.gold_soft, "left", ui_skin.fonts.body)
+
+    local stance_str = (focus.stance_run and "Run" or "Walk")
+                    .. (focus.stance_guard and " | Guard" or "")
+                    .. (focus.archetype == "archer" and (focus.stance_fire and " | Fire" or " | Hold Fire") or "")
+    engine.ui.label("Stance:  " .. stance_str, box.x + 16, sy + 46, 13, tuning.colors.parchment, "left", ui_skin.fonts.body)
+
+    -- General aura & future ability slots
+    if is_gen and focus.abilities then
+        engine.ui.label(string.format("Command Aura: %.0fm  (Abilities unlock in Phase 3D)", focus.aura_radius),
+                        box.x + 16, sy + 72, 12, tuning.colors.gold, "left", ui_skin.fonts.body)
+        local aw = 132
+        for idx, ab in ipairs(focus.abilities) do
+            local ar = { x = box.x + 16 + (idx - 1) * (aw + 12), y = sy + 92, w = aw, h = 24 }
+            if engine.ui.button(ar, ab.name .. " (Preview)", { enabled = true, font = ui_skin.fonts.header }) then
+                sfx.play_horn(0.45)
+            end
+        end
+    end
+end
+
+-- 5. Bottom-Left Contextual Stance Tray
 function M.draw_stance_tray(hud, selected, order_state)
     local has_sel = (selected and #selected > 0)
     local has_archer = false
@@ -334,9 +451,7 @@ function M.draw_stance_tray(hud, selected, order_state)
     for i, b in ipairs(btns) do
         local r = { x = start_x + (i - 1) * (bw + gap), y = start_y, w = bw, h = bh }
         if engine.ui.button(r, "", { enabled = b.enabled }) then
-            if order_state then
-                orders.apply_stance_toggle(order_state, selected, b.key)
-            end
+            if order_state then orders.apply_stance_toggle(order_state, selected, b.key) end
         end
 
         local ic = ui_skin.get_icon(b.icon)
@@ -351,21 +466,30 @@ function M.draw_stance_tray(hud, selected, order_state)
     end
 end
 
--- Convenience master draw call for full battle scenes (T04+)
-function M.draw_all(hud, regiments, selected, order_state, title_text)
+-- Master HUD draw call (supports live battle + deployment phase + tactical marker + unit stats)
+function M.draw_all(hud, regiments, selected, hovered_reg, order_state, draw_state, deploy_opts, title_text)
+    engine.ui.set_focus(-1)
     hud.hud_rects = {}
 
-    M.draw_top_bar(hud, regiments, order_state)
-    M.draw_minimap(hud, regiments, selected, order_state)
+    M.draw_top_bar(hud, regiments, order_state, deploy_opts)
+    M.draw_minimap(hud, regiments, selected, order_state, draw_state, deploy_opts)
     M.draw_unit_card_strip(hud, regiments)
+    M.draw_unit_stats_panel(hud, selected, hovered_reg)
     M.draw_stance_tray(hud, selected, order_state)
 
     if title_text then
-        local badge = engine.ui.anchor_rect("top_left", 12, 10, 260, 56)
+        local badge = engine.ui.anchor_rect("top_left", 12, 10, 310, 74)
         hud.hud_rects[#hud.hud_rects + 1] = badge
         engine.ui.panel(badge)
-        engine.ui.label(title_text, badge.x + 14, badge.y + 10, 13, tuning.colors.gold, "left", ui_skin.fonts.header)
-        engine.ui.label("2xClick Card: Jump | Esc: Hub", badge.x + 14, badge.y + 30, 12, tuning.colors.parchment, "left", ui_skin.fonts.body)
+        local phase_tag = (deploy_opts and deploy_opts.active) and " [DEPLOYMENT]" or ""
+        engine.ui.label(title_text .. phase_tag, badge.x + 14, badge.y + 10, 13, tuning.colors.gold, "left", ui_skin.fonts.header)
+        local line2 = (draw_state and draw_state.enabled)
+            and "MARKER ACTIVE: LMB Drag=Line | Click=Ping"
+            or  "[V] Bird's-Eye  [M] Marker  [I] Stats"
+        engine.ui.label(line2, badge.x + 14, badge.y + 31, 12,
+                        (draw_state and draw_state.enabled) and tuning.colors.gold or tuning.colors.parchment,
+                        "left", ui_skin.fonts.body)
+        engine.ui.label("2xClick Card: Jump  |  Esc: Hub", badge.x + 14, badge.y + 49, 12, tuning.colors.gold_soft, "left", ui_skin.fonts.body)
     end
 end
 

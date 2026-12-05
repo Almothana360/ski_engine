@@ -62,6 +62,7 @@ function scene:on_update(dt)
 end
 
 function scene:on_draw_ui()
+    engine.ui.set_focus(-1)
     regiment.draw_floating_banners(self.regiments)
     selection.draw_marquee(self.sel_state)
 

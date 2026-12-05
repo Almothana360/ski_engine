@@ -62,6 +62,7 @@ function scene:on_update(dt)
 
     local rts = engine.camera.get_rts()
     sfx.update_wind_for_altitude(rts.zoom_t)
+    battlefield.update_for_camera(rts)
 
     -- Rebuild terrain-hugging tactical peek when holding Space
     engine.tactical.clear()
@@ -69,6 +70,7 @@ function scene:on_update(dt)
 end
 
 function scene:on_draw_ui()
+    engine.ui.set_focus(-1)
     regiment.draw_floating_banners(self.regiments)
 
     local rts = engine.camera.get_rts()

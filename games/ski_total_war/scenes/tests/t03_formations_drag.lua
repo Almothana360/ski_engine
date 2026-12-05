@@ -63,6 +63,7 @@ function scene:on_update(dt)
 
     local rts = engine.camera.get_rts()
     sfx.update_wind_for_altitude(rts.zoom_t)
+    battlefield.update_for_camera(rts)
 
     local hud_blocked = battle_hud.is_mouse_over_hud(self.hud)
     local alt_lock = engine.input.is_down("alt") and (#self.selected > 0)
@@ -77,11 +78,12 @@ function scene:on_update(dt)
     regiment.update_all(self.regiments, dt)
 
     engine.tactical.clear()
-    regiment.draw_tactical_overlays(self.regiments, self.sel_state.tactical_peek)
+    regiment.draw_tactical_overlays(self.regiments, self.sel_state.tactical_peek, battlefield.is_birdseye(rts))
     orders.draw_ghost_overlays(self.ord_state)
 end
 
 function scene:on_draw_ui()
+    engine.ui.set_focus(-1)
     regiment.draw_floating_banners(self.regiments)
     selection.draw_marquee(self.sel_state)
 

@@ -12,6 +12,11 @@ local function bind_any(action, tokens)
 end
 
 local function setup_rts_bindings()
+    -- Mouse-only PC RTS: disable engine's default gamepad/keyboard UI confirm & stick drift
+    engine.input.clear_action("confirm")
+    engine.input.clear_action("cancel")
+    engine.input.set_deadzone(0.85)
+
     bind_any("lmb",   { "mouse_left" })
     bind_any("rmb",   { "mouse_right" })
     bind_any("mmb",   { "mouse_middle" })
@@ -26,6 +31,9 @@ local function setup_rts_bindings()
     bind_any("toggle_skirmish", { "key_k" })
     bind_any("toggle_fire",     { "key_f" })
     bind_any("halt",            { "key_h", "key_backspace" })
+    bind_any("toggle_stats",    { "key_i" })
+    bind_any("toggle_marker",   { "key_m" })
+    bind_any("toggle_birdseye", { "key_v" })
     bind_any("cycle_style",     { "key_f2" })
     bind_any("select_all",      { "key_tab" })
 
@@ -44,7 +52,7 @@ engine.scene.register("t02_mouse_selection", "scenes/tests/t02_mouse_selection.l
 engine.scene.register("t03_formations_drag", "scenes/tests/t03_formations_drag.lua")
 engine.scene.register("t04_hud_unit_cards",  "scenes/tests/t04_hud_unit_cards.lua")
 
--- Headless CI smoke harness: verifies t01 -> t02 -> t03 (marching) -> t04 (full HUD)
+-- Headless CI smoke harness: verifies t01 -> t02 -> t03 (marching) -> t04 (deploy/HUD/marker)
 if engine.headless then
     local smoke_stage = 0
     local smoke_frames = 0
