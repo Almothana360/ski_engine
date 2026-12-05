@@ -24,15 +24,15 @@ M.colors = {
     arc_fill        = { 248, 214, 96, 36 },
     hp_green        = { 86, 214, 108, 255 },
     morale_gold     = { 242, 204, 82, 255 },
-    marquee_fill    = { 92, 232, 134, 42 },
-    marquee_border  = { 142, 250, 168, 235 },
+    marquee_fill    = { 240, 198, 86, 36 },
+    marquee_border  = { 248, 212, 96, 240 },
 }
 
 -- Battlefield dimensions & lighting (golden-angle 36 deg sun)
 M.battlefield = {
     size_x          = 160.0,
     size_z          = 160.0,
-    max_y           = 6.5,
+    max_y           = 1.8,
     grid_res        = 64,
     sun_azimuth_deg = 42.0,
     sun_elev_deg    = 36.0,
