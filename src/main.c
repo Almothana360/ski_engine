@@ -13,6 +13,7 @@
 #include "render/particles.h"
 #include "render/assets.h"
 #include "render/terrain.h"
+#include "render/tactical.h"
 #include "render/camera_ctrl.h"
 #include "ui/ui.h"
 #include "world/entity.h"
@@ -40,6 +41,7 @@ static int RunHeadlessGame(SkiConfig *cfg, const SkiPaths *paths) {
 
     SkiAssetCache assets       = SkiAssetsInit(paths, NULL, (Shader){ 0 }, true);
     SkiTerrain terrain         = SkiTerrainInit(paths, NULL, (Shader){ 0 }, true);
+    SkiTacticalOverlay tactical = SkiTacticalInit(true);
     SkiEntityPool entities     = SkiEntitiesInit(true);
     SkiPhysicsWorld *physics   = SkiPhysicsCreate(SkiPhysicsDefaultConfig());
     SkiEntitiesSetDestroyCallback(&entities, SkiPhysicsOnEntityDestroyed, physics);
@@ -74,6 +76,7 @@ static int RunHeadlessGame(SkiConfig *cfg, const SkiPaths *paths) {
         .particles = &particles,
         .assets    = &assets,
         .terrain   = &terrain,
+        .tactical  = &tactical,
         .camera    = &camera,
         .ui        = &ui,
         .entities  = &entities,
@@ -101,7 +104,8 @@ static int RunHeadlessGame(SkiConfig *cfg, const SkiPaths *paths) {
             SkiSceneUpdate(&scenes, gameDt);
             SkiEntitiesUpdateAnimations(&entities, &assets, gameDt);
             SkiEnvUpdate(&env, gameDt);
-            SkiCameraUpdate(&camera, gameDt, &entities, &input, &terrain);
+            float camDt = (camera.mode == SKI_CAM_RTS) ? fixedDt : gameDt;
+            SkiCameraUpdate(&camera, camDt, &entities, &input, &terrain);
             SkiParticlesUpdate(&particles, gameDt, SkiCameraGetShadowFocus(&camera), SkiCameraGetMoveSpeed(&camera));
         } else {
             SkiSceneUpdate(&scenes, fixedDt);
@@ -136,6 +140,7 @@ static int RunHeadlessGame(SkiConfig *cfg, const SkiPaths *paths) {
     SkiEntitiesShutdown(&entities);
     SkiPhysicsDestroy(physics);
     SkiAudioShutdown(&audio);
+    SkiTacticalShutdown(&tactical);
     SkiTerrainUnload(&terrain);
     SkiAssetsUnloadAll(&assets);
 
@@ -447,6 +452,7 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
     // -------------------------------------------------------------------------
     SkiEnv env = SkiEnvInit(NULL, (Shader){ 0 }, true);
     SkiParticleSystem particles = SkiParticlesInit(NULL, (Shader){ 0 }, true);
+    SkiTacticalOverlay tactical = SkiTacticalInit(true);
 
     SkiEngineContext headlessCtx = {
         .headless  = true,
@@ -459,6 +465,7 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
         .particles = &particles,
         .assets    = &assets,
         .terrain   = &terrain,
+        .tactical  = &tactical,
         .camera    = &camCtrl,
         .ui        = &ui,
         .entities  = &entities,
@@ -846,6 +853,177 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
            step27_lights_ok ? "OK" : "FAIL");
 
     // -------------------------------------------------------------------------
+    // Step 28: RTS Camera (SKI_CAM_RTS), Wind Sway & Anim Start-Frame
+    // -------------------------------------------------------------------------
+    bool step28_setup_ok = SkiLuaDoString(&luaVM,
+        "assert(engine.terrain.create_hills(32, 120, 8, 120, 0, 'green', false))\n"
+        "engine.camera.set_mode('rts')\n"
+        "assert(engine.camera.get_mode() == 'rts')\n"
+        "engine.camera.set_rts({\n"
+        "    min_altitude = 6, max_altitude = 70, altitude = 6,\n"
+        "    pitch_low_deg = 20, pitch_high_deg = 68,\n"
+        "    min_x = -40, max_x = 40, min_z = -40, max_z = 40,\n"
+        "    clamp_to_bounds = true, clamp_to_terrain = true\n"
+        "})\n"
+        "engine.camera.jump_to(12, -15, true)\n"
+        "S28_E = engine.entity.spawn({ position = { 0, 0, 0 }, wind_sway = 0.25 })\n"
+        "assert(S28_E ~= nil)\n"
+        "assert(engine.entity.set_wind_sway(S28_E, 0.65))\n"
+        "assert(engine.entity.play_anim(S28_E, 0, true, 24.0, 14.5))\n",
+        "step28_setup");
+
+    SkiCameraUpdate(&camCtrl, 1.0f / 60.0f, &entities, &input, &terrain);
+    float s28_low_pitch = SkiCameraGetRtsPitchDeg(&camCtrl);
+    float s28_ground_y  = SkiTerrainGetHeight(&terrain, 12.0f, -15.0f);
+    bool step28_jump_ok = (fabsf(camCtrl.base_cam.target.x - 12.0f) < 0.05f)
+                       && (fabsf(camCtrl.base_cam.target.z + 15.0f) < 0.05f)
+                       && (fabsf(camCtrl.base_cam.target.y - (s28_ground_y + camCtrl.rts.target_y_offset)) < 0.05f);
+
+    bool step28_high_setup = SkiLuaDoString(&luaVM,
+        "engine.camera.set_rts({ altitude = 70 })\n"
+        "engine.camera.jump_to(250, -300, true)\n",
+        "step28_high");
+    SkiCameraUpdate(&camCtrl, 1.0f / 60.0f, &entities, &input, &terrain);
+    float s28_high_pitch = SkiCameraGetRtsPitchDeg(&camCtrl);
+
+    bool step28_pitch_ok = (s28_low_pitch < 24.0f) && (s28_high_pitch > 64.0f)
+                        && (s28_high_pitch > s28_low_pitch + 35.0f);
+    bool step28_clamp_ok = (fabsf(camCtrl.base_cam.target.x - 40.0f) < 0.05f)
+                        && (fabsf(camCtrl.base_cam.target.z + 40.0f) < 0.05f);
+
+    bool step28_sway_anim_ok = false;
+    for (int i = 0; i <= entities.highest_used_slot; i++) {
+        if (entities.slots[i].occupied && !entities.slots[i].pending_destroy &&
+            entities.slots[i].wind_sway > 0.60f && entities.slots[i].anim_index == 0 &&
+            entities.slots[i].anim_frame > 14.0f) {
+            step28_sway_anim_ok = true;
+            break;
+        }
+    }
+
+    bool step28_verify_ok = SkiLuaDoString(&luaVM,
+        "local r = engine.camera.get_rts()\n"
+        "assert(r ~= nil and r.altitude > 69 and r.pitch_deg > 64 and r.zoom_t > 0.98)\n"
+        "assert(engine.entity.destroy(S28_E))\n"
+        "engine.camera.reset()\n",
+        "step28_cleanup");
+    SkiEntitiesFlushDestroy(&entities);
+
+    bool step28_ok = step28_setup_ok && step28_high_setup && step28_jump_ok
+                  && step28_pitch_ok && step28_clamp_ok && step28_sway_anim_ok
+                  && step28_verify_ok && !SkiLuaHasError(&luaVM);
+    all_ok &= step28_ok;
+    printf("[Ski] Step 28 headless RTS cam/anim:  rts_cam=%s, pitch_curve=%s, clamp=%s, sway_anim=%s\n",
+           (step28_setup_ok && step28_jump_ok && step28_verify_ok) ? "OK" : "FAIL",
+           step28_pitch_ok ? "OK" : "FAIL",
+           step28_clamp_ok ? "OK" : "FAIL",
+           step28_sway_anim_ok ? "OK" : "FAIL");
+
+    // -------------------------------------------------------------------------
+    // Step 29: 3D Terrain-Hugging Tactical Overlay (engine.tactical.*)
+    // -------------------------------------------------------------------------
+    bool step29_lua_ok = SkiLuaDoString(&luaVM,
+        "assert(type(engine.tactical) == 'table')\n"
+        "engine.tactical.clear()\n"
+        "assert(engine.tactical.count() == 0)\n"
+        "engine.tactical.set_height_offset(0.12)\n"
+        "assert(math.abs(engine.tactical.get_height_offset() - 0.12) < 0.001)\n"
+        "assert(engine.tactical.ring(0, 0, 4.5, { thickness = 0.25, color = 'lime', fill_color = { 80, 220, 110, 45 }, dashed = true }))\n"
+        "assert(engine.tactical.dot(2.0, -3.0, 0.35, { color = 'gold', border_color = 'white' }))\n"
+        "assert(engine.tactical.line(-5, -5, 5, 5, { width = 0.2, color = 'skyblue', dashed = true }))\n"
+        "assert(engine.tactical.arrow(0, 0, 12, -8, { width = 0.32, color = 'red' }))\n"
+        "assert(engine.tactical.arc(0, 0, 4.0, 28.0, 45.0, 70.0, { color = 'yellow', fill_color = { 255, 220, 90, 50 } }))\n"
+        "assert(engine.tactical.polyline({ {0, 0}, {4, 3}, {9, 6} }, { width = 0.22, arrow_end = true }))\n"
+        "assert(engine.tactical.count() == 7)\n",
+        "step29_tactical_test");
+
+    bool step29_types_ok = (tactical.count == 7)
+                        && (tactical.cmds[0].type == SKI_TAC_RING)
+                        && (tactical.cmds[1].type == SKI_TAC_DOT)
+                        && (tactical.cmds[2].type == SKI_TAC_LINE)
+                        && (tactical.cmds[3].type == SKI_TAC_ARROW)
+                        && (tactical.cmds[4].type == SKI_TAC_ARC)
+                        && (tactical.cmds[5].type == SKI_TAC_LINE)
+                        && (tactical.cmds[6].type == SKI_TAC_ARROW);
+
+    // Headless draw must be a clean no-op and preserve commands until clear()
+    SkiTacticalDraw(&tactical, &terrain);
+    bool step29_clear_ok = (tactical.count == 7)
+                        && SkiLuaDoString(&luaVM,
+                                          "engine.tactical.clear()\nassert(engine.tactical.count() == 0)\n",
+                                          "step29_clear");
+
+    bool step29_ok = step29_lua_ok && step29_types_ok && step29_clear_ok && !SkiLuaHasError(&luaVM);
+    all_ok &= step29_ok;
+    printf("[Ski] Step 29 headless tactical:      lua=%s, primitives=%s, clear=%s\n",
+           step29_lua_ok ? "OK" : "FAIL",
+           step29_types_ok ? "OK" : "FAIL",
+           step29_clear_ok ? "OK" : "FAIL");
+
+    // -------------------------------------------------------------------------
+    // Step 30: Sprite UI Skin, 4-State Buttons, Unit Cards, Marquee & Cursors
+    // -------------------------------------------------------------------------
+    SkiUIBeginFrame(&ui, &input, 1.0f / 60.0f);
+    bool step30_lua_ok = SkiLuaDoString(&luaVM,
+        "assert(engine.ui.has_skin() == false)\n"
+        "engine.ui.set_skin({\n"
+        "    panel_slice = { 10, 12, 10, 12 },\n"
+        "    btn_slice = 8,\n"
+        "    bar_slice = { left = 6, top = 4, right = 6, bottom = 4 },\n"
+        "    bar_pad_x = 4, bar_pad_y = 3,\n"
+        "    card_slice = 14,\n"
+        "    marquee_slice = 5,\n"
+        "    marquee_fill = { 70, 220, 120, 45 },\n"
+        "    marquee_border = 'lime'\n"
+        "})\n"
+        "assert(engine.ui.has_skin() == true)\n"
+        "local rc = engine.ui.anchor_rect('center', 0, 0, 180, 46)\n"
+        "engine.ui.panel(rc, { tint = 'white' })\n"
+        "assert(engine.ui.button(rc, 'Charge', true) == false)\n"
+        "engine.ui.progress_bar(rc, 0.65, { fill_color = 'gold', text = '65%' })\n"
+        "local uclicked, uhovered = engine.ui.unit_card({ x = 420, y = 570, w = 88, h = 128 }, {\n"
+        "    label = '1', count_text = '24/24', hp = 0.85, morale = 0.92,\n"
+        "    selected = true, routing = false, accent = 'skyblue'\n"
+        "})\n"
+        "assert(uclicked == false and uhovered == false)\n"
+        "engine.ui.marquee({ x = 320, y = 260, w = -110, h = -75 })\n"
+        "assert(engine.ui.is_hovered({ x = 0, y = 0, w = 120, h = 80 }) == false)\n"
+        "engine.ui.set_cursor(nil)\n",
+        "step30_sprite_ui_test");
+    SkiUIEndFrame(&ui);
+
+    bool step30_skin_ok = ui.skin.enabled
+                       && (ui.skin.panel_slice.left == 10 && ui.skin.panel_slice.top == 12)
+                       && (ui.skin.btn_slice.left == 8 && ui.skin.btn_slice.bottom == 8)
+                       && (ui.skin.bar_slice.left == 6 && ui.skin.bar_slice.top == 4)
+                       && (fabsf(ui.skin.bar_pad_x - 4.0f) < 0.01f)
+                       && (ui.skin.card_slice.left == 14 && ui.skin.marquee_slice.left == 5);
+
+    SkiAssetId s30_fake_cur = { SkiHandlePack(0, 1) };
+    SkiUISetCursor(&ui, s30_fake_cur, 6.0f, 4.0f, 32.0f, 32.0f, WHITE);
+    SkiUIDrawCursor(&ui, &assets);
+    bool step30_cursor_ok = ui.cursor.active
+                         && !ui.os_cursor_hidden
+                         && (fabsf(ui.cursor.hotspot_x - 6.0f) < 0.01f)
+                         && (fabsf(ui.cursor.width - 32.0f) < 0.01f);
+    SkiUIClearCursor(&ui);
+    step30_cursor_ok = step30_cursor_ok && !ui.cursor.active;
+
+    bool step30_clear_ok = SkiLuaDoString(&luaVM,
+        "engine.ui.clear_skin()\n"
+        "engine.ui.clear_cursor()\n"
+        "assert(engine.ui.has_skin() == false)\n",
+        "step30_clear");
+
+    bool step30_ok = step30_lua_ok && step30_skin_ok && step30_cursor_ok && step30_clear_ok && !SkiLuaHasError(&luaVM);
+    all_ok &= step30_ok;
+    printf("[Ski] Step 30 headless sprite UI:     lua=%s, skin=%s, cursor=%s, clear=%s\n",
+           step30_lua_ok ? "OK" : "FAIL",
+           step30_skin_ok ? "OK" : "FAIL",
+           step30_cursor_ok ? "OK" : "FAIL",
+           step30_clear_ok ? "OK" : "FAIL");
+
+    // -------------------------------------------------------------------------
     // Clean Reverse-Order Teardown
     // -------------------------------------------------------------------------
     SkiLuaShutdown(&luaVM);
@@ -857,6 +1035,7 @@ static int RunHeadlessSelfTests(SkiConfig *cfg, const SkiPaths *paths) {
     SkiEntitiesShutdown(&entities);
     SkiPhysicsDestroy(physics);
     SkiAudioShutdown(&audio);
+    SkiTacticalShutdown(&tactical);
     SkiTerrainUnload(&terrain);
     SkiAssetsUnloadAll(&assets);
 
@@ -928,6 +1107,7 @@ int main(int argc, char **argv) {
     // World, rendering, physics, and UI subsystems
     SkiAssetCache assets       = SkiAssetsInit(&paths, &shaders, defaultShader, false);
     SkiTerrain terrain         = SkiTerrainInit(&paths, &shaders, defaultShader, false);
+    SkiTacticalOverlay tactical = SkiTacticalInit(false);
     SkiEntityPool entities     = SkiEntitiesInit(false);
     SkiPhysicsWorld *physics   = SkiPhysicsCreate(SkiPhysicsDefaultConfig());
     SkiEntitiesSetDestroyCallback(&entities, SkiPhysicsOnEntityDestroyed, physics);
@@ -963,6 +1143,7 @@ int main(int argc, char **argv) {
         .particles = &particles,
         .assets    = &assets,
         .terrain   = &terrain,
+        .tactical  = &tactical,
         .camera    = &camera,
         .ui        = &ui,
         .entities  = &entities,
@@ -1049,7 +1230,8 @@ int main(int argc, char **argv) {
                     SkiSceneUpdate(&scenes, gameDt);
                     SkiEntitiesUpdateAnimations(&entities, &assets, gameDt);
                     SkiEnvUpdate(&env, gameDt);
-                    SkiCameraUpdate(&camera, gameDt, &entities, &input, &terrain);
+                    float camDt = (camera.mode == SKI_CAM_RTS) ? dt : gameDt;
+                    SkiCameraUpdate(&camera, camDt, &entities, &input, &terrain);
                     SkiParticlesUpdate(&particles, gameDt,
                                        SkiCameraGetShadowFocus(&camera),
                                        SkiCameraGetMoveSpeed(&camera));
@@ -1117,6 +1299,8 @@ int main(int argc, char **argv) {
             .shadow_map = shadowMap
         };
 
+        SkiEntitiesSetViewPos(&entities, renderCam.position);
+
         BeginDrawing();
             ClearBackground(SkiEnvGetClearColor(&env));
             SkiEnvPushUniforms(&env, &shaders, renderCam.position, lightVP);
@@ -1127,6 +1311,7 @@ int main(int argc, char **argv) {
 
                 if (gameMode) {
                     SkiTerrainDraw(&terrain, &shaders);
+                    SkiTacticalDraw(&tactical, &terrain);
                     SkiEntitiesDrawToonPass(&entities, &assets, &shaders);
                     SkiEntitiesDrawOutlinePass(&entities, &assets, &shaders, &env);
                 } else if (hasNoGame) {
@@ -1149,6 +1334,7 @@ int main(int argc, char **argv) {
                 SkiUIBeginFrame(&ui, &input, dt);
                 SkiSceneDrawUI(&scenes);
                 SkiUIEndFrame(&ui);
+                SkiUIDrawCursor(&ui, &assets);
             }
 
             if (luaErr) {
@@ -1198,9 +1384,11 @@ int main(int argc, char **argv) {
     SkiEntitiesSetDestroyCallback(&entities, NULL, NULL);
     SkiEntitiesShutdown(&entities);
     SkiPhysicsDestroy(physics);
+    SkiTacticalShutdown(&tactical);
     SkiTerrainUnload(&terrain);
     SkiAssetsUnloadAll(&assets);
     SkiShadersUnload(&shaders);
+    SkiUIClearCursor(&ui);
     CloseWindow();
     SkiAudioShutdown(&audio);
 

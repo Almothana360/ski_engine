@@ -13,7 +13,8 @@ typedef enum SkiCameraMode {
     SKI_CAM_TOPDOWN = 0, // Primary gameplay mode: angled follow + aim look-ahead
     SKI_CAM_ORBITAL,     // Orbit around a target or entity
     SKI_CAM_FREE,        // Debug / fly camera (WASD/Left-Stick + Mouse/Right-Stick)
-    SKI_CAM_FIXED        // Static / scripted camera (menus, cutscenes)
+    SKI_CAM_FIXED,       // Static / scripted camera (menus, cutscenes)
+    SKI_CAM_RTS          // Total War-style RTS camera: altitude-to-pitch curve, WASD/edge pan, MMB orbit
 } SkiCameraMode;
 
 typedef struct SkiTopDownParams {
@@ -30,6 +31,37 @@ typedef struct SkiTopDownParams {
     bool allow_wheel_zoom;    // Enable scroll zoom in top-down mode (default true)
 } SkiTopDownParams;
 
+typedef struct SkiRtsCamParams {
+    float altitude;           // Target height above terrain focus (default 28.0)
+    float min_altitude;       // Low eye-level clash altitude (default 6.0)
+    float max_altitude;       // High tactical overview altitude (default 72.0)
+    float pitch_low_deg;      // Pitch at min_altitude (default 22.0)
+    float pitch_high_deg;     // Pitch at max_altitude (default 68.0)
+    float pitch_offset_deg;   // Manual MMB pitch tilt offset (clamped [-18, +18])
+    float yaw_deg;            // Target horizontal yaw in degrees (0 = camera at +Z looking -Z)
+    float pan_speed_min;      // Pan speed at min_altitude in units/sec (default 14.0)
+    float pan_speed_max;      // Pan speed at max_altitude in units/sec (default 68.0)
+    float fast_pan_mult;      // Shift-pan multiplier (default 2.0)
+    float zoom_speed;         // Proportional wheel zoom factor per notch (default 0.14)
+    float rotate_speed_deg;   // Q/E keyboard yaw speed in deg/sec (default 75.0)
+    float mmb_yaw_sens;       // MMB drag yaw sensitivity (default 0.28)
+    float mmb_pitch_sens;     // MMB drag pitch sensitivity (default 0.20)
+    float edge_scroll_margin; // Edge-pan border in pixels (default 14.0; <=0 disables)
+    float damping;            // Exponential smoothing rate (default 10.0)
+    float target_y_offset;    // Vertical offset above terrain height (default 1.0)
+    float min_x;              // Map clamp bounds
+    float max_x;
+    float min_z;
+    float max_z;
+    bool clamp_to_bounds;     // Clamp focus XZ to [min_x..max_x, min_z..max_z] (default true)
+    bool clamp_to_terrain;    // Also clamp focus XZ inside loaded terrain extents (default true)
+    bool allow_wasd;          // Enable WASD / Arrow panning (default true)
+    bool allow_qe_rotate;     // Enable Q/E smooth yaw rotation (default true)
+    bool allow_edge_scroll;   // Enable mouse edge panning (default true)
+    bool allow_mmb_orbit;     // Enable Middle Mouse Button orbit & tilt (default true)
+    bool allow_wheel_zoom;    // Enable scroll wheel altitude zoom (default true)
+} SkiRtsCamParams;
+
 typedef struct SkiCameraCtrl {
     bool headless;
     SkiCameraMode mode;
@@ -44,6 +76,15 @@ typedef struct SkiCameraCtrl {
 
     // Top-down configuration
     SkiTopDownParams topdown;
+
+    // RTS configuration & smoothed state
+    SkiRtsCamParams rts;
+    Vector3 rts_target_focus;
+    float rts_smooth_altitude;
+    float rts_smooth_yaw_deg;
+    float rts_smooth_pitch_deg;
+    bool rts_speed_fx_active;
+    float rts_snap_fx_timer;
 
     // Orbital configuration
     float orbit_yaw_deg;
@@ -73,6 +114,7 @@ typedef struct SkiCameraCtrl {
 
 // Initialization & presets
 SkiTopDownParams SkiCameraDefaultTopDownParams(void);
+SkiRtsCamParams SkiCameraDefaultRtsParams(void);
 SkiCameraCtrl SkiCameraInit(bool headless);
 void SkiCameraReset(SkiCameraCtrl *cam);
 
@@ -82,6 +124,9 @@ const char *SkiCameraGetModeName(SkiCameraMode mode);
 void SkiCameraFollowEntity(SkiCameraCtrl *cam, SkiEntityId entity_id, bool snap_immediately);
 void SkiCameraClearFollow(SkiCameraCtrl *cam);
 void SkiCameraSetTopDownParams(SkiCameraCtrl *cam, SkiTopDownParams params);
+void SkiCameraSetRtsParams(SkiCameraCtrl *cam, SkiRtsCamParams params);
+void SkiCameraJumpTo(SkiCameraCtrl *cam, const SkiTerrain *terrain, float x, float z, bool snap);
+float SkiCameraGetRtsPitchDeg(const SkiCameraCtrl *cam);
 void SkiCameraSetPosition(SkiCameraCtrl *cam, Vector3 pos);
 void SkiCameraSetTarget(SkiCameraCtrl *cam, Vector3 target);
 void SkiCameraSetFov(SkiCameraCtrl *cam, float fovy_deg);

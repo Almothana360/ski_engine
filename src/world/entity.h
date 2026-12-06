@@ -61,6 +61,7 @@ typedef struct SkiEntity {
     float emissive;         // 0.0 = standard toon, >0 = unshadowed glow boost
     float hit_flash;        // 0.0 - 1.0 post-lighting arcade flash
     Vector3 hit_flash_color;
+    float wind_sway;        // 0.0 = rigid, >0 = vertex wind sway amplitude (trees/banners)
 
     // CPU animation playback state (for rigged .glb models)
     int anim_index;
@@ -83,6 +84,9 @@ typedef struct SkiEntityPool {
 
     int active_count;
     int highest_used_slot;         // Bounds iteration when pool is sparsely populated
+
+    Vector3 view_pos;              // Camera world position for outline distance culling
+    float outline_max_dist;        // >0 culls entity outlines beyond this distance (0 = unlimited)
 
     SkiEntityDestroyCallback on_destroy;
     void *on_destroy_user;
@@ -109,6 +113,8 @@ const SkiEntity *SkiEntitiesGetConst(const SkiEntityPool *pool, SkiEntityId id);
 // Transform interpolation helpers (eliminates 60 Hz physics vs 144 Hz display stutter)
 void SkiEntitiesSnapshotPrevTransforms(SkiEntityPool *pool);
 Vector3 SkiEntitiesGetRenderPosition(const SkiEntityPool *pool, SkiEntityId id);
+void SkiEntitiesSetViewPos(SkiEntityPool *pool, Vector3 view_pos);
+void SkiEntitiesSetOutlineMaxDist(SkiEntityPool *pool, float max_dist);
 
 // Convenience transform & appearance setters
 bool SkiEntitiesSetPosition(SkiEntityPool *pool, SkiEntityId id, Vector3 pos);
@@ -119,9 +125,12 @@ bool SkiEntitiesSetMaterialFinish(SkiEntityPool *pool, SkiEntityId id,
                                   float specStrength, float specShininess, float rimStrength);
 bool SkiEntitiesSetEmissive(SkiEntityPool *pool, SkiEntityId id, float strength);
 bool SkiEntitiesSetHitFlash(SkiEntityPool *pool, SkiEntityId id, float amount, Vector3 color);
+bool SkiEntitiesSetWindSway(SkiEntityPool *pool, SkiEntityId id, float amount);
 bool SkiEntitiesSetFlags(SkiEntityPool *pool, SkiEntityId id, uint32_t flags);
 bool SkiEntitiesSetBody(SkiEntityPool *pool, SkiEntityId id, SkiBodyId body_id);
 bool SkiEntitiesPlayAnimation(SkiEntityPool *pool, SkiEntityId id, int anim_index, bool loop, float fps);
+bool SkiEntitiesPlayAnimationEx(SkiEntityPool *pool, SkiEntityId id, int anim_index,
+                                bool loop, float fps, float start_frame);
 bool SkiEntitiesStopAnimation(SkiEntityPool *pool, SkiEntityId id);
 
 // World-space bounding box helper (for debug gizmos & quick checks)

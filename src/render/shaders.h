@@ -27,6 +27,7 @@ typedef struct SkiToonUniforms {
     int emissiveStrength;
     int hitFlash;
     int hitFlashColor;
+    int windSway;
     int pointLightCount;
     int pointLightPosRadius;
     int pointLightColorInt;
@@ -53,6 +54,8 @@ typedef struct SkiOutlineUniforms {
     int fogEnabled;
     int outlineWidth;
     int outlineColor;
+    int time;
+    int windSway;
 } SkiOutlineUniforms;
 
 typedef struct SkiShaderBundle {
@@ -63,6 +66,9 @@ typedef struct SkiShaderBundle {
     SkiToonUniforms toonLoc;
     SkiSkyUniforms skyLoc;
     SkiOutlineUniforms outLoc;
+    int shadowUseSkinLoc;
+    int toonUseSkinLoc;
+    int outUseSkinLoc;
     bool loaded;
 } SkiShaderBundle;
 
@@ -89,6 +95,8 @@ void SkiShadersSetMaterialFinish(const SkiShaderBundle *b,
                                  float rimStrength, int isGround);
 void SkiShadersSetEntityFx(const SkiShaderBundle *b,
                            float emissiveStrength, float hitFlash, Vector3 hitFlashColor);
+void SkiShadersSetWindSway(const SkiShaderBundle *b, float windSway);
+void SkiShadersSetUseSkinning(const SkiShaderBundle *b, int useSkinning);
 void SkiShadersBindExtraTextures(RenderTexture2D shadowMap, Texture2D toonRamp);
 void SkiShadersUnbindExtraTextures(void);
 

@@ -71,6 +71,7 @@ static void ResetGameSubsystemsForReload(SkiEngineContext *ctx) {
 
     if (ctx->entities) {
         ctx->entities->render_alpha = 1.0f;
+        SkiEntitiesSetOutlineMaxDist(ctx->entities, 0.0f);
         SkiEntitiesClearAll(ctx->entities);
         SkiEntitiesFlushDestroy(ctx->entities);
     }
@@ -81,6 +82,10 @@ static void ResetGameSubsystemsForReload(SkiEngineContext *ctx) {
 
     if (ctx->terrain) {
         SkiTerrainUnload(ctx->terrain);
+    }
+
+    if (ctx->tactical) {
+        SkiTacticalClear(ctx->tactical);
     }
 
     if (ctx->particles) {
@@ -106,6 +111,8 @@ static void ResetGameSubsystemsForReload(SkiEngineContext *ctx) {
 
     if (ctx->ui) {
         SkiUISetDefaultFont(ctx->ui, SKI_INVALID_ASSET);
+        SkiUIClearSkin(ctx->ui);
+        SkiUIClearCursor(ctx->ui);
         SkiUIResetFocus(ctx->ui);
     }
 

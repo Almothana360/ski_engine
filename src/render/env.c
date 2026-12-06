@@ -320,6 +320,9 @@ void SkiEnvPushUniforms(const SkiEnv *env, const SkiShaderBundle *shaders, Vecto
     SetShaderValue(shaders->outline, shaders->outLoc.fogEnabled, &fogFlag, SHADER_UNIFORM_INT);
     SetShaderValue(shaders->outline, shaders->outLoc.outlineWidth, &env->outline_width, SHADER_UNIFORM_FLOAT);
     SetShaderValue(shaders->outline, shaders->outLoc.outlineColor, &env->outline_color, SHADER_UNIFORM_VEC3);
+    if (shaders->outLoc.time >= 0) {
+        SetShaderValue(shaders->outline, shaders->outLoc.time, &env->time, SHADER_UNIFORM_FLOAT);
+    }
 }
 
 void SkiEnvDrawSkyDome(const SkiEnv *env, Vector3 cameraPos) {

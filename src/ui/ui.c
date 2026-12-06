@@ -173,6 +173,61 @@ SkiUITheme SkiUIDefaultTheme(void) {
     };
 }
 
+static inline bool IsZeroColor(Color c) {
+    return (c.r == 0 && c.g == 0 && c.b == 0 && c.a == 0);
+}
+
+static inline bool HasValidTexture(SkiAssetCache *assets, SkiAssetId tex_id) {
+    if (!assets || !SKI_HANDLE_VALID(tex_id)) return false;
+    Texture2D *t = SkiAssetsGetTexture(assets, tex_id);
+    return (t != NULL && t->id != 0);
+}
+
+SkiUISkin SkiUIDefaultSkin(void) {
+    return (SkiUISkin){
+        .enabled          = false,
+        .panel_tex        = SKI_INVALID_ASSET,
+        .panel_slice      = { 12, 12, 12, 12 },
+        .panel_tint       = WHITE,
+        .btn_normal_tex   = SKI_INVALID_ASSET,
+        .btn_hover_tex    = SKI_INVALID_ASSET,
+        .btn_pressed_tex  = SKI_INVALID_ASSET,
+        .btn_disabled_tex = SKI_INVALID_ASSET,
+        .btn_slice        = { 10, 10, 10, 10 },
+        .bar_bg_tex       = SKI_INVALID_ASSET,
+        .bar_fill_tex     = SKI_INVALID_ASSET,
+        .bar_slice        = { 6, 6, 6, 6 },
+        .bar_pad_x        = 3.0f,
+        .bar_pad_y        = 3.0f,
+        .card_tex         = SKI_INVALID_ASSET,
+        .card_hover_tex   = SKI_INVALID_ASSET,
+        .card_selected_tex = SKI_INVALID_ASSET,
+        .card_slice       = { 12, 12, 12, 12 },
+        .marquee_tex      = SKI_INVALID_ASSET,
+        .marquee_slice    = { 6, 6, 6, 6 },
+        .marquee_tint     = WHITE,
+        .marquee_fill     = (Color){ 88, 224, 134, 42 },
+        .marquee_border   = (Color){ 126, 248, 162, 224 }
+    };
+}
+
+SkiUIUnitCardDesc SkiUIDefaultUnitCardDesc(void) {
+    return (SkiUIUnitCardDesc){
+        .portrait_id  = SKI_INVALID_ASSET,
+        .banner_id    = SKI_INVALID_ASSET,
+        .label        = NULL,
+        .count_text   = NULL,
+        .hp_01        = 1.0f,
+        .morale_01    = 1.0f,
+        .hp_color     = (Color){ 82, 212, 104, 255 },
+        .morale_color = (Color){ 242, 206, 76, 255 },
+        .accent_color = (Color){ 78, 152, 232, 255 },
+        .selected     = false,
+        .routing      = false,
+        .enabled      = true
+    };
+}
+
 SkiUI SkiUIInit(float ref_height, bool headless) {
     SkiUI ui = { 0 };
     ui.headless      = headless;
@@ -184,6 +239,7 @@ SkiUI SkiUIInit(float ref_height, bool headless) {
     ui.virtual_h     = ui.ref_height;
     ui.focused_index = 0;
     ui.theme         = SkiUIDefaultTheme();
+    ui.skin          = SkiUIDefaultSkin();
     return ui;
 }
 
@@ -195,6 +251,93 @@ void SkiUISetTheme(SkiUI *ui, SkiUITheme theme) {
 void SkiUISetDefaultFont(SkiUI *ui, SkiAssetId font_id) {
     if (!ui) return;
     ui->theme.default_font = font_id;
+}
+
+void SkiUISetSkin(SkiUI *ui, SkiUISkin skin) {
+    if (!ui) return;
+    if (IsZeroColor(skin.panel_tint))     skin.panel_tint     = WHITE;
+    if (IsZeroColor(skin.marquee_tint))   skin.marquee_tint   = WHITE;
+    if (IsZeroColor(skin.marquee_fill))   skin.marquee_fill   = (Color){ 88, 224, 134, 42 };
+    if (IsZeroColor(skin.marquee_border)) skin.marquee_border = (Color){ 126, 248, 162, 224 };
+    skin.bar_pad_x = fmaxf(0.0f, skin.bar_pad_x);
+    skin.bar_pad_y = fmaxf(0.0f, skin.bar_pad_y);
+    ui->skin = skin;
+}
+
+void SkiUIClearSkin(SkiUI *ui) {
+    if (!ui) return;
+    ui->skin = SkiUIDefaultSkin();
+}
+
+bool SkiUIHasSkin(const SkiUI *ui) {
+    return (ui != NULL && ui->skin.enabled);
+}
+
+void SkiUISetCursor(SkiUI *ui, SkiAssetId tex_id,
+                    float hotspot_x, float hotspot_y,
+                    float width, float height, Color tint) {
+    if (!ui) return;
+    if (!SKI_HANDLE_VALID(tex_id)) {
+        SkiUIClearCursor(ui);
+        return;
+    }
+
+    ui->cursor.tex_id    = tex_id;
+    ui->cursor.hotspot_x = hotspot_x;
+    ui->cursor.hotspot_y = hotspot_y;
+    ui->cursor.width     = width;
+    ui->cursor.height    = height;
+    ui->cursor.tint      = IsZeroColor(tint) ? WHITE : tint;
+    ui->cursor.active    = true;
+
+    if (!ui->headless && !ui->os_cursor_hidden) {
+        HideCursor();
+        ui->os_cursor_hidden = true;
+    }
+}
+
+void SkiUIClearCursor(SkiUI *ui) {
+    if (!ui) return;
+    ui->cursor = (SkiUICursor){ 0 };
+    if (!ui->headless && ui->os_cursor_hidden) {
+        ShowCursor();
+        ui->os_cursor_hidden = false;
+    }
+}
+
+void SkiUIDrawCursor(SkiUI *ui, SkiAssetCache *assets) {
+    if (!ui || ui->headless || !ui->cursor.active) return;
+
+    Texture2D *tex = (assets && SKI_HANDLE_VALID(ui->cursor.tex_id))
+        ? SkiAssetsGetTexture(assets, ui->cursor.tex_id)
+        : NULL;
+    if (!tex || tex->id == 0) {
+        // Never trap the user without a visible cursor if texture was unloaded
+        if (ui->os_cursor_hidden) {
+            ShowCursor();
+            ui->os_cursor_hidden = false;
+        }
+        return;
+    }
+
+    if (!ui->os_cursor_hidden) {
+        HideCursor();
+        ui->os_cursor_hidden = true;
+    }
+
+    if (!IsCursorOnScreen()) return;
+
+    float vw = (ui->cursor.width  > 0.5f) ? ui->cursor.width  : (float)tex->width;
+    float vh = (ui->cursor.height > 0.5f) ? ui->cursor.height : (float)tex->height;
+    Rectangle vrect = {
+        ui->mouse_vpos.x - ui->cursor.hotspot_x,
+        ui->mouse_vpos.y - ui->cursor.hotspot_y,
+        vw,
+        vh
+    };
+    Rectangle src = { 0.0f, 0.0f, (float)tex->width, (float)tex->height };
+    Rectangle dst = ToScreenRect(ui, vrect);
+    DrawTexturePro(*tex, src, dst, (Vector2){ 0.0f, 0.0f }, 0.0f, ui->cursor.tint);
 }
 
 void SkiUIBeginFrame(SkiUI *ui, const SkiInput *input, float dt) {
@@ -220,6 +363,7 @@ void SkiUIBeginFrame(SkiUI *ui, const SkiInput *input, float dt) {
     ui->mouse_moved_this_frame = false;
     ui->confirm_pressed        = false;
     ui->click_pressed          = false;
+    ui->mouse_left_down        = false;
 
     if (input) {
         ui->mouse_vpos = (Vector2){
@@ -249,7 +393,8 @@ void SkiUIBeginFrame(SkiUI *ui, const SkiInput *input, float dt) {
     }
 
     if (!ui->headless) {
-        ui->click_pressed = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+        ui->click_pressed   = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+        ui->mouse_left_down = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
     }
 }
 
@@ -357,6 +502,13 @@ Vector2 SkiUIMeasureText(const SkiUI *ui, SkiAssetCache *assets,
     return (Vector2){ px.x / ui->scale, px.y / ui->scale };
 }
 
+bool SkiUIIsRectHovered(const SkiUI *ui, Rectangle rect) {
+    if (!ui || ui->headless) return false;
+    if (rect.width < 0.0f)  { rect.x += rect.width;  rect.width  = -rect.width;  }
+    if (rect.height < 0.0f) { rect.y += rect.height; rect.height = -rect.height; }
+    return CheckCollisionPointRec(ui->mouse_vpos, rect);
+}
+
 void SkiUIDrawDimBackdrop(const SkiUI *ui, float alpha) {
     if (!ui || ui->headless) return;
     DrawRectangle(0, 0, ui->screen_w, ui->screen_h, Fade(BLACK, Clamp(alpha, 0.0f, 1.0f)));
@@ -374,6 +526,45 @@ void SkiUIPanel(const SkiUI *ui, Rectangle rect, Color bg, Color border,
     if (border.a > 0 && border_thick > 0.0f) {
         DrawRectangleRoundedLinesEx(sr, r, 8, fmaxf(1.0f, border_thick * ui->scale), border);
     }
+}
+
+void SkiUIPanelSkinned(const SkiUI *ui, SkiAssetCache *assets, Rectangle rect,
+                       Color bg, Color border, float border_thick, float roundness,
+                       Color sprite_tint) {
+    if (!ui || ui->headless) return;
+    if (ui->skin.enabled && HasValidTexture(assets, ui->skin.panel_tex)) {
+        Color tint = IsZeroColor(sprite_tint) ? ui->skin.panel_tint : sprite_tint;
+        SkiUINineSlice(ui, assets, ui->skin.panel_tex, rect,
+                       ui->skin.panel_slice.left, ui->skin.panel_slice.top,
+                       ui->skin.panel_slice.right, ui->skin.panel_slice.bottom,
+                       tint);
+        return;
+    }
+    SkiUIPanel(ui, rect, bg, border, border_thick, roundness);
+}
+
+void SkiUIMarquee(const SkiUI *ui, SkiAssetCache *assets, Rectangle rect,
+                  SkiAssetId override_tex, Color tint, Color fill_color, Color border_color) {
+    if (!ui || ui->headless) return;
+    if (rect.width < 0.0f)  { rect.x += rect.width;  rect.width  = -rect.width;  }
+    if (rect.height < 0.0f) { rect.y += rect.height; rect.height = -rect.height; }
+    if (rect.width < 1.0f || rect.height < 1.0f) return;
+
+    SkiAssetId tex_id = SKI_HANDLE_VALID(override_tex) ? override_tex : ui->skin.marquee_tex;
+    if ((ui->skin.enabled || SKI_HANDLE_VALID(override_tex)) && HasValidTexture(assets, tex_id)) {
+        Color t = IsZeroColor(tint) ? ui->skin.marquee_tint : tint;
+        SkiUINineSlice(ui, assets, tex_id, rect,
+                       ui->skin.marquee_slice.left, ui->skin.marquee_slice.top,
+                       ui->skin.marquee_slice.right, ui->skin.marquee_slice.bottom,
+                       t);
+        return;
+    }
+
+    Color fill   = IsZeroColor(fill_color)   ? ui->skin.marquee_fill   : fill_color;
+    Color border = IsZeroColor(border_color) ? ui->skin.marquee_border : border_color;
+    Rectangle sr = ToScreenRect(ui, rect);
+    if (fill.a > 0) DrawRectangleRec(sr, fill);
+    if (border.a > 0) DrawRectangleLinesEx(sr, fmaxf(1.5f, 1.8f * ui->scale), border);
 }
 
 void SkiUINineSlice(const SkiUI *ui, SkiAssetCache *assets, SkiAssetId tex_id,
@@ -428,18 +619,41 @@ void SkiUIProgressBar(const SkiUI *ui, SkiAssetCache *assets, SkiAssetId font_id
 
     float v = Clamp(value_01, 0.0f, 1.0f);
     Rectangle sr = ToScreenRect(ui, rect);
-    Color bg = (bg_color.a == 0) ? ui->theme.bar_bg : bg_color;
 
-    DrawRectangleRounded(sr, 0.25f, 6, bg);
+    if (ui->skin.enabled && HasValidTexture(assets, ui->skin.bar_bg_tex)) {
+        SkiUINineSlice(ui, assets, ui->skin.bar_bg_tex, rect,
+                       ui->skin.bar_slice.left, ui->skin.bar_slice.top,
+                       ui->skin.bar_slice.right, ui->skin.bar_slice.bottom,
+                       WHITE);
 
-    float pad = fmaxf(2.0f, 2.0f * ui->scale);
-    float inner_w = (sr.width - pad * 2.0f) * v;
-    if (inner_w > 1.0f) {
-        Rectangle fill = { sr.x + pad, sr.y + pad, inner_w, fmaxf(1.0f, sr.height - pad * 2.0f) };
-        DrawRectangleRounded(fill, 0.22f, 6, fill_color);
+        float pad_x = ui->skin.bar_pad_x * ui->scale;
+        float pad_y = ui->skin.bar_pad_y * ui->scale;
+        float inner_w = fmaxf(0.0f, (sr.width - pad_x * 2.0f) * v);
+        float inner_h = fmaxf(1.0f, sr.height - pad_y * 2.0f);
+
+        if (inner_w > 1.0f) {
+            Rectangle fill_dst = { sr.x + pad_x, sr.y + pad_y, inner_w, inner_h };
+            if (HasValidTexture(assets, ui->skin.bar_fill_tex)) {
+                Texture2D *ftex = SkiAssetsGetTexture(assets, ui->skin.bar_fill_tex);
+                Rectangle src = { 0.0f, 0.0f, (float)ftex->width * v, (float)ftex->height };
+                DrawTexturePro(*ftex, src, fill_dst, (Vector2){ 0.0f, 0.0f }, 0.0f, fill_color);
+            } else {
+                DrawRectangleRounded(fill_dst, 0.22f, 6, fill_color);
+            }
+        }
+    } else {
+        Color bg = (bg_color.a == 0) ? ui->theme.bar_bg : bg_color;
+        DrawRectangleRounded(sr, 0.25f, 6, bg);
+
+        float pad = fmaxf(2.0f, 2.0f * ui->scale);
+        float inner_w = (sr.width - pad * 2.0f) * v;
+        if (inner_w > 1.0f) {
+            Rectangle fill = { sr.x + pad, sr.y + pad, inner_w, fmaxf(1.0f, sr.height - pad * 2.0f) };
+            DrawRectangleRounded(fill, 0.22f, 6, fill_color);
+        }
+
+        DrawRectangleRoundedLinesEx(sr, 0.25f, 6, fmaxf(1.0f, 1.8f * ui->scale), ui->theme.panel_border);
     }
-
-    DrawRectangleRoundedLinesEx(sr, 0.25f, 6, fmaxf(1.0f, 1.8f * ui->scale), ui->theme.panel_border);
 
     if (overlay_text && overlay_text[0] != '\0') {
         float text_sz = Clamp(rect.height * 0.62f, 12.0f, 24.0f);
@@ -460,29 +674,72 @@ bool SkiUIButton(SkiUI *ui, SkiAssetCache *assets, SkiAssetId font_id,
 
     if (ui->headless) return triggered;
 
-    Color bg = ui->theme.button_bg;
-    Color border = ui->theme.panel_border;
-    Color text_col = ui->theme.text_primary;
-    float border_thick = ui->theme.border_thickness;
+    bool pressed = enabled && hovered && ui->mouse_left_down;
+    Color text_col = enabled ? ui->theme.text_primary : ui->theme.text_muted;
 
-    if (!enabled) {
-        bg = ui->theme.button_disabled_bg;
-        border = Fade(ui->theme.panel_border, 0.4f);
-        text_col = ui->theme.text_muted;
-    } else if (focused || hovered) {
-        bg = ui->theme.button_hover_bg;
-        if (focused) {
-            float pulse = 0.78f + 0.22f * sinf(ui->focus_pulse_time * 7.5f);
-            border = Fade(ui->theme.focus_border, pulse);
-            border_thick = ui->theme.border_thickness * 1.65f;
+    if (ui->skin.enabled && HasValidTexture(assets, ui->skin.btn_normal_tex)) {
+        SkiAssetId tex_id = ui->skin.btn_normal_tex;
+        Color tint = WHITE;
+
+        if (!enabled) {
+            if (HasValidTexture(assets, ui->skin.btn_disabled_tex)) {
+                tex_id = ui->skin.btn_disabled_tex;
+            } else {
+                tint = (Color){ 150, 150, 160, 195 };
+            }
+        } else if (pressed) {
+            if (HasValidTexture(assets, ui->skin.btn_pressed_tex)) {
+                tex_id = ui->skin.btn_pressed_tex;
+            } else if (HasValidTexture(assets, ui->skin.btn_hover_tex)) {
+                tex_id = ui->skin.btn_hover_tex;
+                tint = (Color){ 210, 210, 220, 255 };
+            } else {
+                tint = (Color){ 200, 200, 212, 255 };
+            }
+        } else if (hovered || focused) {
+            if (HasValidTexture(assets, ui->skin.btn_hover_tex)) {
+                tex_id = ui->skin.btn_hover_tex;
+            } else {
+                tint = (Color){ 255, 246, 216, 255 };
+            }
         }
-    }
 
-    SkiUIPanel(ui, rect, bg, border, border_thick, ui->theme.corner_roundness);
+        SkiUINineSlice(ui, assets, tex_id, rect,
+                       ui->skin.btn_slice.left, ui->skin.btn_slice.top,
+                       ui->skin.btn_slice.right, ui->skin.btn_slice.bottom,
+                       tint);
+    } else {
+        Color bg = ui->theme.button_bg;
+        Color border = ui->theme.panel_border;
+        float border_thick = ui->theme.border_thickness;
+
+        if (!enabled) {
+            bg = ui->theme.button_disabled_bg;
+            border = Fade(ui->theme.panel_border, 0.4f);
+        } else if (pressed) {
+            bg = (Color){
+                (unsigned char)(ui->theme.button_bg.r * 0.78f),
+                (unsigned char)(ui->theme.button_bg.g * 0.78f),
+                (unsigned char)(ui->theme.button_bg.b * 0.78f),
+                ui->theme.button_bg.a
+            };
+            border = ui->theme.focus_border;
+            border_thick = ui->theme.border_thickness * 1.4f;
+        } else if (focused || hovered) {
+            bg = ui->theme.button_hover_bg;
+            if (focused) {
+                float pulse = 0.78f + 0.22f * sinf(ui->focus_pulse_time * 7.5f);
+                border = Fade(ui->theme.focus_border, pulse);
+                border_thick = ui->theme.border_thickness * 1.65f;
+            }
+        }
+
+        SkiUIPanel(ui, rect, bg, border, border_thick, ui->theme.corner_roundness);
+    }
 
     if (label && label[0] != '\0') {
         float font_sz = Clamp(rect.height * 0.44f, 14.0f, 28.0f);
-        float text_y = rect.y + (rect.height - font_sz) * 0.5f;
+        float text_y = rect.y + (rect.height - font_sz) * 0.5f + (pressed ? 1.5f : 0.0f);
         DrawTextInternal(ui, assets, font_id, label,
                          rect.x + rect.width * 0.5f, text_y, font_sz,
                          text_col, SKI_TEXT_ALIGN_CENTER);
@@ -508,17 +765,28 @@ bool SkiUICard(SkiUI *ui, SkiAssetCache *assets, SkiAssetId font_id,
         draw_rect.y -= 6.0f;
     }
 
-    Color bg = (focused || hovered) ? ui->theme.button_hover_bg : ui->theme.panel_bg;
-    Color border = accent;
-    float border_thick = ui->theme.border_thickness;
+    if (ui->skin.enabled && HasValidTexture(assets, ui->skin.card_tex)) {
+        SkiAssetId frame_tex = ((focused || hovered) && HasValidTexture(assets, ui->skin.card_hover_tex))
+            ? ui->skin.card_hover_tex
+            : ui->skin.card_tex;
+        Color tint = (focused || hovered) ? (Color){ 255, 250, 232, 255 } : WHITE;
+        SkiUINineSlice(ui, assets, frame_tex, draw_rect,
+                       ui->skin.card_slice.left, ui->skin.card_slice.top,
+                       ui->skin.card_slice.right, ui->skin.card_slice.bottom,
+                       tint);
+    } else {
+        Color bg = (focused || hovered) ? ui->theme.button_hover_bg : ui->theme.panel_bg;
+        Color border = accent;
+        float border_thick = ui->theme.border_thickness;
 
-    if (focused) {
-        float pulse = 0.80f + 0.20f * sinf(ui->focus_pulse_time * 7.5f);
-        border = Fade(ui->theme.focus_border, pulse);
-        border_thick = ui->theme.border_thickness * 1.9f;
+        if (focused) {
+            float pulse = 0.80f + 0.20f * sinf(ui->focus_pulse_time * 7.5f);
+            border = Fade(ui->theme.focus_border, pulse);
+            border_thick = ui->theme.border_thickness * 1.9f;
+        }
+
+        SkiUIPanel(ui, draw_rect, bg, border, border_thick, 0.09f);
     }
-
-    SkiUIPanel(ui, draw_rect, bg, border, border_thick, 0.09f);
 
     // Top accent strip
     Rectangle strip = { draw_rect.x + 12.0f, draw_rect.y + 10.0f, draw_rect.width - 24.0f, 6.0f };
@@ -574,4 +842,113 @@ bool SkiUICard(SkiUI *ui, SkiAssetCache *assets, SkiAssetId font_id,
     }
 
     return triggered;
+}
+
+bool SkiUIUnitCard(SkiUI *ui, SkiAssetCache *assets, SkiAssetId font_id,
+                   Rectangle rect, SkiUIUnitCardDesc desc, bool *out_hovered) {
+    if (out_hovered) *out_hovered = false;
+    if (!ui) return false;
+
+    float lift = desc.selected ? 10.0f : 0.0f;
+    Rectangle hit_rect = { rect.x, rect.y - lift, rect.width, rect.height + lift };
+    bool hovered = !ui->headless && desc.enabled && CheckCollisionPointRec(ui->mouse_vpos, hit_rect);
+    if (out_hovered) *out_hovered = hovered;
+
+    bool clicked = desc.enabled && hovered && ui->click_pressed;
+    if (ui->headless) return clicked;
+
+    Rectangle draw_rect = rect;
+    if (desc.selected) {
+        draw_rect.y -= 10.0f;
+    } else if (hovered) {
+        draw_rect.y -= 5.0f;
+    }
+
+    Color frame_tint = WHITE;
+    if (!desc.enabled) {
+        frame_tint = (Color){ 145, 145, 155, 190 };
+    } else if (desc.routing) {
+        float p = 0.55f + 0.45f * sinf(ui->focus_pulse_time * 9.0f);
+        frame_tint = (Color){ 255, (unsigned char)(140 + 70 * p), (unsigned char)(120 + 60 * p), 255 };
+    }
+
+    // 1. Card frame (9-slice sprite when skin active, vector fallback otherwise)
+    if (ui->skin.enabled && HasValidTexture(assets, ui->skin.card_tex)) {
+        SkiAssetId frame_tex = ui->skin.card_tex;
+        if (desc.selected && HasValidTexture(assets, ui->skin.card_selected_tex)) {
+            frame_tex = ui->skin.card_selected_tex;
+        } else if (hovered && HasValidTexture(assets, ui->skin.card_hover_tex)) {
+            frame_tex = ui->skin.card_hover_tex;
+        }
+        SkiUINineSlice(ui, assets, frame_tex, draw_rect,
+                       ui->skin.card_slice.left, ui->skin.card_slice.top,
+                       ui->skin.card_slice.right, ui->skin.card_slice.bottom,
+                       frame_tint);
+    } else {
+        Color bg = desc.selected ? ui->theme.button_hover_bg
+                 : (hovered ? (Color){ 42, 56, 86, 240 } : ui->theme.panel_bg);
+        Color border = desc.selected ? ui->theme.focus_border
+                     : (IsZeroColor(desc.accent_color) ? ui->theme.panel_border : desc.accent_color);
+        float thick = desc.selected ? (ui->theme.border_thickness * 1.6f) : ui->theme.border_thickness;
+        SkiUIPanel(ui, draw_rect, bg, border, thick, 0.10f);
+    }
+
+    // 2. Portrait area (reserves bottom area for HP & Morale bars)
+    bool has_morale = (desc.morale_01 >= 0.0f);
+    float bars_h = has_morale ? 18.0f : 10.0f;
+    float pad = 6.0f;
+    Rectangle portrait_rect = {
+        draw_rect.x + pad,
+        draw_rect.y + pad,
+        fmaxf(8.0f, draw_rect.width - pad * 2.0f),
+        fmaxf(8.0f, draw_rect.height - pad * 2.0f - bars_h - 4.0f)
+    };
+
+    if (HasValidTexture(assets, desc.portrait_id)) {
+        SkiUIImage(ui, assets, desc.portrait_id, portrait_rect, frame_tint);
+    } else if (!IsZeroColor(desc.accent_color)) {
+        Rectangle strip = { portrait_rect.x + 2.0f, portrait_rect.y + 2.0f, portrait_rect.width - 4.0f, 5.0f };
+        SkiUIPanel(ui, strip, desc.accent_color, BLANK, 0.0f, 0.4f);
+    }
+
+    // 3. Optional top-left faction/archetype banner icon
+    if (HasValidTexture(assets, desc.banner_id)) {
+        float bsz = Clamp(draw_rect.width * 0.28f, 16.0f, 28.0f);
+        Rectangle banner_rect = { draw_rect.x + pad + 2.0f, draw_rect.y + pad + 2.0f, bsz, bsz };
+        SkiUIImage(ui, assets, desc.banner_id, banner_rect, WHITE);
+    }
+
+    // 4. Optional top-right label / control group hotkey
+    if (desc.label && desc.label[0] != '\0') {
+        DrawTextInternal(ui, assets, font_id, desc.label,
+                         draw_rect.x + draw_rect.width - pad - 3.0f,
+                         draw_rect.y + pad + 1.0f,
+                         13.0f, ui->theme.focus_border, SKI_TEXT_ALIGN_RIGHT);
+    }
+
+    // 5. Headcount badge centered at bottom of portrait
+    if (desc.count_text && desc.count_text[0] != '\0') {
+        float csz = Clamp(draw_rect.width * 0.20f, 13.0f, 18.0f);
+        DrawTextInternal(ui, assets, font_id, desc.count_text,
+                         draw_rect.x + draw_rect.width * 0.5f,
+                         portrait_rect.y + portrait_rect.height - csz - 1.0f,
+                         csz, ui->theme.text_primary, SKI_TEXT_ALIGN_CENTER);
+    }
+
+    // 6. Compact HP + Morale bars at bottom of card
+    float bar_x = draw_rect.x + pad;
+    float bar_w = fmaxf(8.0f, draw_rect.width - pad * 2.0f);
+    float bar_y = draw_rect.y + draw_rect.height - pad - bars_h;
+
+    Color hp_col = IsZeroColor(desc.hp_color) ? (Color){ 82, 212, 104, 255 } : desc.hp_color;
+    Rectangle hp_rect = { bar_x, bar_y, bar_w, 7.0f };
+    SkiUIProgressBar(ui, assets, font_id, hp_rect, Clamp(desc.hp_01, 0.0f, 1.0f), hp_col, ui->theme.bar_bg, NULL);
+
+    if (has_morale) {
+        Color mor_col = IsZeroColor(desc.morale_color) ? (Color){ 242, 206, 76, 255 } : desc.morale_color;
+        Rectangle mor_rect = { bar_x, bar_y + 9.0f, bar_w, 7.0f };
+        SkiUIProgressBar(ui, assets, font_id, mor_rect, Clamp(desc.morale_01, 0.0f, 1.0f), mor_col, ui->theme.bar_bg, NULL);
+    }
+
+    return clicked;
 }
