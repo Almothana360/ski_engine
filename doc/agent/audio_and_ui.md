@@ -1,64 +1,49 @@
-# Audio & Virtual UI Systems (`src/audio/`, `src/ui/`)
+# Audio Mixer & Sprite-Skinned Immediate UI
 
----
+Covers `src/audio/audio.h/.c` and `src/ui/ui.h/.c`.
 
-## 1. Audio System (`src/audio/audio.h`, `audio.c`)
+## 1. Audio Manager (`src/audio/audio.h/.c`)
 
-`SkiAudio` manages cached multi-voice 2D/3D sound effects, looping ambient voices, and a dual-deck streaming music bus. When `headless == true` (or if `InitAudioDevice()` fails), `device_ready` stays `false` and all playback/volume/fade state still updates cleanly without touching audio hardware.
+* **Headless Safety:** When `headless == true`, `InitAudioDevice()` is skipped (`device_ready = false`), volume setters still update state for self-tests, and all playback calls are clean no-ops.
+* **Polyphonic SFX Cache:** Deduplicates loaded `.wav` / `.ogg` clips by relative path, tracks `SKI_AUDIO_SCOPE_SCENE` vs `SKI_AUDIO_SCOPE_PERSISTENT`, and allocates 8 alias voices per sound so overlapping combat impacts never cut each other off.
+* **2D & 3D Spatial Playback:** Supports `volume`, `pitch`, `pitch_jitter`, and 3D distance attenuation (`min_dist`, `max_dist`) plus stereo panning computed against `SkiAudioSetListener(renderCam)`.
+* **Looping Voices (`SkiLoopId`):** Generational handles for continuous 2D/3D loops (`play_loop`, `play_loop_3d`, `set_loop_volume`, `set_loop_position`, `stop_loop`, `stop_all_loops`).
+* **Dual-Deck Streaming Music:** Streams `.ogg` / `.mp3` / `.wav` with optional crossfade (`play_music`, `stop_music`, `pause_music`, `set_music_volume`). Games without music simply never call `play_music()`, keeping both decks unloaded at zero overhead.
 
-### Volume Bus Architecture
-* **`master_volume`:** Applied globally via raylib `SetMasterVolume()`.
-* **`sfx_volume`:** Scales all one-shot sounds and active looping voices.
-* **`music_volume`:** Independent bus scaling both streaming music decks (`base_volume * fade_weight * music_volume`).
+## 2. Virtual-720p Immediate UI (`src/ui/ui.h/.c`)
 
-### Cached Sounds & Polyphonic Voices
-* Pool size: `SKI_MAX_SOUNDS = 128` generational `SkiSoundId` slots, deduplicated by relative path (`SkiPathsResolveGame` -> `SkiPathsResolveEngine` -> CWD).
-* Each loaded sound creates **8 voices** (`SKI_SOUND_VOICES = 8`: 1 primary `Sound source` + 7 `LoadSoundAlias` voices) cycled round-robin by `PickVoice()` so overlapping impacts/shots never cut each other off.
-* **Scopes:** `SKI_AUDIO_SCOPE_SCENE` vs `SKI_AUDIO_SCOPE_PERSISTENT`. `SkiAudioUnloadScope(audio, SCENE)` unloads scene-scoped sounds and stops their loops without touching persistent sounds.
-* **Safe Teardown Order (`ReleaseSoundSlot`):** Any active `SkiLoopSlot` referencing a sound index **must** be stopped and its alias unloaded *before* unloading the sound's `aliases[]` and `source` buffer.
+All layout coordinates are authored in virtual pixels (`ref_height = 720.0f` by default) and scaled uniformly via `ToScreenRect()` while preserving aspect ratio.
 
-### 3D Spatialization (`Compute3DSpatial`)
-* Listener position and right-axis are synced every frame from the active render camera via `SkiAudioSetListener(&audio, renderCam)`.
-* **Distance Attenuation:** Full gain (`1.0`) within `min_dist` (default `4.0`), culled (`0.0`) beyond `max_dist` (default `42.0`), with smooth quadratic rolloff `t * t` in between.
-* **Stereo Panning:** Projects unit direction onto `listener_right`. Because raylib's `SetSoundPan()` uses **`0.0` = full right, `0.5` = center, `1.0` = full left**, pan is computed as `Clamp(0.5f - side * 0.42f, 0.08f, 0.92f)`.
+* **Frame Lifecycle:**
+  1. `SkiUIBeginFrame(&ui, &input, dt)` updates virtual dimensions, `mouse_vpos`, `click_pressed`, `mouse_left_down` (held LMB for 4-state pressed visuals), and keyboard/gamepad focus navigation.
+  2. Game scenes and overlays draw widgets inside `on_draw_ui()`.
+  3. `SkiUIEndFrame(&ui)` commits `prev_focusable_count`.
+  4. `SkiUIDrawCursor(&ui, &assets)` renders the custom sprite cursor on top of all UI.
+* **Hit-Testing Helper:** `SkiUIIsRectHovered(&ui, rect)` normalizes negative width/height rectangles and tests `ui->mouse_vpos` against `rect` in virtual coordinates â€” used by RTS HUDs to block world clicks when hovering panels or unit cards.
 
-### Looping Voices (`SkiLoopId`)
-* Pool size: `SKI_MAX_LOOPS = 16`. Each loop allocates its own dedicated `LoadSoundAlias` voice.
-* `SkiAudioUpdate()` refreshes 3D attenuation/pan each frame and restarts any active loop voice with `volume > 0.001f` when `!IsSoundPlaying(loop->voice)`.
+### 9-Slice Sprite Skinning (`SkiUISkin` & `SkiUISlice`)
+`SkiUI` supports an optional global sprite skin configured via `SkiUISetSkin()` and cleared via `SkiUIClearSkin()` (also cleared automatically on `F6` hot-reload in `game_runner.c`). Every widget falls back cleanly to vector shapes whenever `skin.enabled == false` or a specific texture handle is invalid.
 
-### Dual-Deck Streaming Music (`SkiMusicDeck music[2]`)
-* Supports `.ogg`, `.mp3`, `.wav`, etc. via raylib `LoadMusicStream()` / `UpdateMusicStream()`.
-* **Crossfading (`SkiAudioPlayMusic(audio, rel_path, volume, loop, fade_sec)`):**
-    * If the active deck is already playing `rel_path`, smoothly retargets `base_volume`, `loop`, and fades back to `1.0` without restarting playback.
-    * If switching tracks with `fade_sec > 0.01f`, sets negative `fade_speed` on the current deck, opens the new track on the alternate deck (`1 - active_music_deck`) starting at `fade_weight = 0.0f` with positive `fade_speed = 1.0f / fade_sec`, and switches `active_music_deck`.
-    * When a fading-out deck hits `fade_weight <= 0.0f`, `SkiAudioUpdate()` calls `UnloadMusicDeck()` automatically.
-* **Pause & Stop:** `SkiAudioPauseMusic` freezes both `PauseMusicStream` and fade envelope progression; `SkiAudioStopMusic(audio, fade_sec)` either fades out both decks or unloads immediately when `fade_sec <= 0.01f`.
-* `SkiAudioUnloadAll()` stops both music decks and all loops before unloading cached sounds.
+| Widget | Skin Fields | Behavior & Fallback |
+| :--- | :--- | :--- |
+| Panel (`SkiUIPanelSkinned`) | `panel_tex`, `panel_slice`, `panel_tint` | Draws 9-slice `panel_tex` (tinted by optional `sprite_tint` or `panel_tint`); falls back to rounded vector `SkiUIPanel`. |
+| 4-State Button (`SkiUIButton`) | `btn_normal_tex`, `btn_hover_tex`, `btn_pressed_tex`, `btn_disabled_tex`, `btn_slice` | Uses `mouse_left_down` for pressed state (shifts label `+1.5` virtual px); falls back to tinted normal/hover textures or vector button. |
+| Progress Bar (`SkiUIProgressBar`) | `bar_bg_tex`, `bar_fill_tex`, `bar_slice`, `bar_pad_x`, `bar_pad_y` | Draws 9-slice `bar_bg_tex`, insets fill by `bar_pad_x/y`, clips `bar_fill_tex` UV width by `value_01`; falls back to rounded vector fill. |
+| Upgrade Card (`SkiUICard`) | `card_tex`, `card_hover_tex`, `card_slice` | Draws 9-slice card frame with hover lift (`-6.0`); falls back to vector panel. |
+| Marquee Box (`SkiUIMarquee`) | `marquee_tex`, `marquee_slice`, `marquee_tint`, `marquee_fill`, `marquee_border` | Normalizes negative drag rects; draws 9-slice `override_tex` or `marquee_tex`, or translucent fill + crisp border. |
 
----
+### RTS Unit Card Widget (`SkiUIUnitCard`)
+Designed for bottom-bar regiment cards (`SkiUIUnitCardDesc`):
+* **Elevation & Hit-Test:** Lifts `-10.0` virtual px when `selected == true` and `-5.0` when `hovered == true`; hit-test rect includes the selected lift so hovering never flickers. Returns `bool clicked` and writes `*out_hovered`.
+* **Visual Layers:**
+  1. 9-slice frame (`card_selected_tex` -> `card_hover_tex` -> `card_tex`, or vector fallback). When `routing == true`, applies a pulsing red/salmon warning tint driven by `focus_pulse_time`.
+  2. Portrait area (`portrait_id` or top accent strip fallback).
+  3. Optional top-left faction/archetype banner (`banner_id`, `28%` of card width clamped `[16, 28]`).
+  4. Optional top-right short badge (`label`, e.g. control group `"1"`).
+  5. Centered headcount label (`count_text`, e.g. `"24/24"`).
+  6. Compact bottom HP bar (`hp_01`, `hp_color`) and optional Morale bar (`morale_01 >= 0.0`, `morale_color`; negative hides it).
 
-## 2. Virtual 720p UI System (`src/ui/ui.h`, `ui.c`)
-
-`SkiUI` is an immediate-mode 2D UI system designed for simultaneous mouse and gamepad/keyboard navigation across any aspect ratio.
-
-### Virtual Coordinate Space
-* Anchored to `ref_height` (configured via `conf.lua`'s `ui_reference_height`, default `720.0f`).
-* Each frame in `SkiUIBeginFrame(ui, input, dt)`:
-    * `scale = screen_h / ref_height` (in headless mode: `1280 x 720`, `scale = 1.0f`).
-    * `virtual_h = ref_height`; `virtual_w = screen_w / scale` (expands horizontally on ultrawide displays without stretching widgets).
-    * `mouse_vpos` converts raw screen coordinates into virtual pixels.
-* **Anchoring (`SkiUIAnchorRect`):** Positions rectangles relative to any of the 9 `SkiUIAnchor` edges/corners (`TOP_LEFT` through `BOTTOM_RIGHT`) using virtual-pixel offsets.
-
-### Unified Focus Navigation (Controller + Keyboard + Mouse)
-* Interactive widgets (`SkiUIButton`, `SkiUICard`) register an incrementing focus index (`focusable_count++`) each frame they are drawn.
-* At `SkiUIBeginFrame`:
-    * Reads `SkiInputNavUp`/`Down`/`Left`/`Right` to cycle `focused_index` modulo `prev_focusable_count`.
-    * Reads `SkiInputIsActionPressed(input, "confirm")` (`pad_a` / `key_enter` / `key_space`) for keyboard/gamepad activation and `MOUSE_BUTTON_LEFT` for pointer clicks.
-    * Moving the mouse over a widget updates `focused_index` to that widget automatically.
-* **Overlay Rule:** Always call `SkiUIResetFocus(ui)` (Lua: `engine.ui.reset_focus()`) in `on_enter` of Title, Pause, Level-Up, or Game Over scenes so focus starts cleanly on item `0`.
-
-### Widgets & Theme (`SkiUITheme`)
-* **Primitives:** `SkiUIDrawDimBackdrop`, `SkiUIPanel`, `SkiUINineSlice` (9-slice stretched texture borders), `SkiUIImage`, `SkiUILabel` (left/center/right alignment with optional drop shadow), `SkiUIProgressBar` (filled bar + centered overlay label).
-* **Interactive:** `SkiUIButton` (returns `true` on click/confirm), `SkiUICard` (upgrade/choice card with accent header bar, title, subtitle, wrapped body text, optional icon, and pulsing focus border).
-* **Fonts:** Passing `SKI_INVALID_ASSET` falls back to `ui->theme.default_font`, and if that is also invalid, raylib's built-in font.
-* **Headless Safety:** In `--headless` mode, `SkiUI` skips all raylib draw calls while still computing `virtual_w`, `SkiUIAnchorRect`, and `focusable_count` so UI layout tests pass headlessly.
+### Custom Sprite Cursor (`SkiUICursor`)
+* `SkiUISetCursor(&ui, tex_id, hotspot_x, hotspot_y, width, height, tint)` activates the sprite cursor and calls `HideCursor()` (windowed only). Passing an invalid handle delegates to `SkiUIClearCursor()`.
+* `SkiUIClearCursor(&ui)` disables the sprite cursor and calls `ShowCursor()` (also invoked on `F6` reload and engine shutdown in `main.c`).
+* **Safety Invariant:** If `SkiUIDrawCursor()` sees an unloaded/invalid texture, it immediately calls `ShowCursor()` so the player is never trapped without a visible pointer.

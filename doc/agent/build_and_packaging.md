@@ -1,95 +1,42 @@
-# Build System, Presets & Packaging
+# Build System, Packaging & Asset Authoring Rules
 
-Ski Engine uses **CMake 3.20+** with `FetchContent` (shallow Git clones pinned to exact tags) and `BUILD_SHARED_LIBS=OFF`.
+Covers `CMakeLists.txt`, `CMakePresets.json`, `scripts/package_game.ps1`, and 3D `.glb` authoring requirements for GPU skinning.
 
-## 1. Compiler Standards & Dependencies
+## 1. CMake Presets & Build Targets (`CMakeLists.txt`, `CMakePresets.json`)
 
-* **C Standard:** C99 (`CMAKE_C_STANDARD 99`, `CMAKE_C_STANDARD_REQUIRED ON`).
-* **C++ Standard:** C++17 (`CMAKE_CXX_STANDARD 17`, strictly for `src/physics/physics_jolt.cpp` and Jolt).
-* **Policy Guard:** `set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)` ensures older third-party CMakeLists (such as ENet) configure cleanly on CMake 4.x+.
+Dependencies (`raylib 5.5`, `JoltPhysics 5.5`, `Lua 5.4`, `cJSON`) are fetched via `FetchContent`. `SKI_SOURCES` includes `src/render/tactical.c` alongside all core, audio, physics, render, UI, world, and script sources.
 
-| Dependency | Pinned Tag | Link Target | Critical CMake Overrides |
-|---|---|---|---|
-| **raylib** | `5.5` | `raylib` | `BUILD_EXAMPLES=OFF`, `BUILD_GAMES=OFF` |
-| **Lua** | `v5.4.8` | `lua54` *(custom static lib)* | Compiled directly from `${lua_SOURCE_DIR}/*.c` (excluding `lua.c` / `luac.c`); links `m` on Unix |
-| **JoltPhysics** | `v5.5.0` | `Jolt` | `SOURCE_SUBDIR Build`, `CPP_EXCEPTIONS_ENABLED=OFF`, `CPP_RTTI_ENABLED=OFF`, `CROSS_PLATFORM_DETERMINISTIC=ON`, `INTERPROCEDURAL_OPTIMIZATION=OFF`, `OVERRIDE_CXX_FLAGS=OFF`, tests/samples/viewer `OFF` |
-| **cJSON** | `v1.7.19` | `cjson` | `CJSON_OVERRIDE_BUILD_SHARED_LIBS=ON`, `CJSON_BUILD_SHARED_LIBS=OFF`, tests/utils `OFF` |
-| **ENet** *(opt)* | `v1.3.18` | `enet` | Fetched only when `SKI_ENABLE_NET=ON`; defines `SKI_HAS_ENET=1`; links `ws2_32 winmm` on `WIN32` |
+| Preset | Build Dir | Flags / Notes |
+| :--- | :--- | :--- |
+| `debug` | `cmake-build-debug/` | Debug symbols, dev hotkeys (`F1`, `F3`, `F4`, `F5`, `F6`, `F7`), Lua auto-reload enabled. |
+| `release` | `cmake-build-release/` | Optimized (`-O3`), dev hotkeys still available for profiling. |
+| `shipping` | `cmake-build-shipping/` | Optimized + `-DSKI_SHIPPING_BUILD` (strips `F3`/`F4`/`F5`/`F6`/`F7` debug UI, shader reload, and Lua file watcher). |
 
----
-
-## 2. CMake Options & Presets
-
-### Options in `CMakeLists.txt`
-
-| Option | Default | Effect |
-|---|---|---|
-| `SKI_ENABLE_NET` | `OFF` | Fetches and links ENet v1.3.18 and defines `SKI_HAS_ENET=1` |
-| `SKI_SHIPPING` | `OFF` | Defines `SKI_SHIPPING_BUILD=1` (disables `.lua` watcher & `F3`/`F4`/`F5`/`F6`/`F7`) |
-| `SKI_HIDE_CONSOLE` | `OFF` | Sets `WIN32_EXECUTABLE TRUE` on Windows (hides console window on launch; sets `/ENTRY:mainCRTStartup` on MSVC) |
-| `SKI_STATIC_MINGW` | `ON` | Statically links `libgcc` + `libstdc++` and bundles `libwinpthread-1.dll` on MinGW |
-
-On GCC/MinGW/Clang, `Release` builds automatically strip symbols via `$<$<CONFIG:Release>:-s>`.
-
-### Presets in `CMakePresets.json`
-
-| Preset | Binary Dir | `CMAKE_BUILD_TYPE` | `SKI_SHIPPING` | `SKI_HIDE_CONSOLE` | `SKI_STATIC_MINGW` |
-|---|---|---|---|---|---|
-| `debug` | `cmake-build-debug` | `Debug` | `OFF` | `OFF` | `ON` |
-| `release` | `cmake-build-release` | `Release` | `OFF` | `OFF` | `ON` |
-| `shipping` | `cmake-build-shipping` | `Release` | `ON` | `ON` | `ON` |
-
-All three presets use the **Ninja** generator and are auto-detected by CLion.
-
----
-
-## 3. MinGW-w64 Runtime Linking Rule (Important!)
-
-CLion's bundled MinGW-w64 toolchain has a known static-archive quirk: `libpthread.a` references `__intrinsic_setjmpex` (a UCRT symbol missing from MSVCRT's `libmsvcrt.a`), and global `-static` causes single-pass `ld` resolution errors on `__ms_vsnprintf`.
-
-**Therefore:**
-* **DO NOT** pass global `-static` or `-Wl,-Bstatic -lpthread` on MinGW.
-* **DO** keep the current hybrid rule in `CMakeLists.txt`:
-    * When `SKI_STATIC_MINGW=ON`: link `-static-libgcc -static-libstdc++` statically into `ski.exe` and copy the toolchain's exact matching `libwinpthread-1.dll` (~50 KB) next to `ski.exe` via `POST_BUILD`.
-    * When `SKI_STATIC_MINGW=OFF`: copy all three runtime DLLs (`libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`) next to `ski.exe`.
-* Failing to copy `libwinpthread-1.dll` next to the staged executable causes Windows to load a mismatched version from system `PATH`, crashing at startup with **`0xC0000139` (`-1073741511`, `STATUS_ENTRYPOINT_NOT_FOUND`)**.
-
----
-
-## 4. Post-Build Shader Sync
-
-`CMakeLists.txt` attaches a `POST_BUILD` step that copies `${CMAKE_CURRENT_SOURCE_DIR}/shaders` into `$<TARGET_FILE_DIR:ski>/shaders` so `SkiPathsResolveShader()` finds built-in shaders via `GetApplicationDirectory()` regardless of current working directory.
-
----
-
-## 5. Portable Game Packaging (`scripts/package_game.ps1`)
-
-### Usage
+### Build & Verification Commands
 
 ```powershell
-# Default: packages games/ski_survivors using cmake-build-shipping/ski.exe
-.\scripts\package_game.ps1 -GameDir games/ski_survivors -Name SkiSurvivors
+# Debug build + full headless verification (Steps 7-30 + reference games)
+cmake --build --preset debug
+.\cmake-build-debug\ski.exe --headless; echo "Exit code: $LASTEXITCODE"
+.\cmake-build-debug\ski.exe --headless games\ski_survivors_v2; echo "Exit code: $LASTEXITCODE"
+.\cmake-build-debug\ski.exe --headless games\ski_total_war; echo "Exit code: $LASTEXITCODE"
 
-# Optional flags:
-#   -ExePath <path>        Override ski.exe lookup (default order: shipping -> release -> debug)
-#   -OutRoot <dir>         Output parent directory (default: dist)
-#   -SkipHeadlessVerify    Skip automated --headless boot test
-#   -NoZip                 Stage folder only without compressing .zip
+# Shipping build + portable Windows ZIP
+cmake --build --preset shipping
+.\scripts\package_game.ps1 -GameDir games/ski_survivors_v2 -Name SkiSurvivorsV2
 ```
 
-### Pipeline Steps & Staged Layout
+## 2. Portable Distribution (`scripts/package_game.ps1`)
 
-1. Stages `dist/<Name>/`:
-   ```text
-   dist/<Name>/
-   ├── <Name>.exe           # Renamed ski.exe (WIN32 GUI subsystem in shipping preset)
-   ├── libwinpthread-1.dll  # Auto-copied from sibling *.dll next to ski.exe
-   ├── shaders/             # Engine default GLSL shaders
-   └── game/                # Game folder (excludes saves/, .git, .vscode, .idea)
-       ├── conf.lua
-       ├── main.lua
-       └── ...
-   ```
-2. Runs `<Name>.exe --headless` with working directory `dist/<Name>/` (verifies zero-argument auto-boot of `game/` and clean exit code `0`).
-3. Deletes `dist/<Name>/game/saves/` generated during headless verification so the release ships clean.
-4. Compresses `dist/<Name>\*` into `dist/<Name>.zip`.
+* Bundles `ski.exe`, `shaders/`, and the target game folder into `dist/<Name>.zip` (excluding `saves/` and editor/raw source folders).
+* Keep raw downloaded art packs outside `games/` (e.g., in `art_source/` added to `.gitignore`) so `package_game.ps1` never bloats shipping archives with `.fbx` or `.blend` files.
+
+## 3. 3D `.glb` Authoring Rules (GPU Skinning & Outlines)
+
+1. **Binary `.glb` Only, Draco OFF:** Raylib 5.5's `cgltf` loader cannot decode Draco-compressed `.glb` files. Embed PNG textures inside the `.glb` (`Images: Automatic`).
+2. **GPU Hardware Skinning Requirements:**
+   * `ModelSupportsGpuSkinning()` activates Raylib 5.5's fast `UpdateModelAnimationBones()` path when `1 <= boneCount <= 128` and `meshes[m].boneMatrices != NULL`.
+   * Max 4 bone weights per vertex (`vertexBoneIds` / `vertexBoneWeights`).
+   * For large RTS armies (100-250+ animated soldiers), merge character parts into a **single mesh** per `.glb` to minimize draw calls (achieves ~100 FPS at ~228 animated soldiers with pose-sorted batching and outline distance culling).
+3. **Orientation & Pivots:** `+Y` Up, `+Z` Forward (`-Y` in Blender), bottom pivot at `y = 0` for characters and ground props, center pivot for floating pickups and projectiles.
+4. **Alpha-Cutout Foliage:** Set `build_outline = false` on leaf-card trees in Lua so inverted-hull extrusion doesn't wrap transparent quads; `toon.fs` discards `texel.a < 0.5` cleanly.
