@@ -1,51 +1,16 @@
-# Engine Architecture & Frame Lifecycle
+# Engine Architecture & Lifecycle
 
-This document describes how `src/main.c` boots the engine, wires subsystems via `SkiEngineContext`, executes each frame, and tears down resources safely.
+This document defines subsystem ownership, `SkiEngineContext`, exact windowed and headless frame execution order, hot-reload cleanup rules, and the built-in headless CI test suite.
 
-## 1. Execution Modes
+## 1. Subsystem Dependency Graph & `SkiEngineContext`
 
-`main()` branches into four modes based on `--headless` and `paths.has_game`:
-
-| Command | `cfg.headless` | `paths.has_game` | Execution Path |
-|---|---|---|---|
-| `ski.exe --headless` | `true` | `false` | `RunHeadlessSelfTests()` — runs automated C + Lua regression checks (Steps 7–26) and exits `0` (pass) or `1` (fail). |
-| `ski.exe --headless <game_dir>` | `true` | `true` | `RunHeadlessGame()` — boots `<game_dir>/main.lua` with zero GPU/audio, ticks up to `600` fixed frames (or exits early on `engine.scene.quit()`), exits `0` or `1` on Lua error. |
-| `ski.exe <game_dir>` *(or zero-arg shipping folder)* | `false` | `true` | Windowed live game loop with `SetExitKey(KEY_NULL)` so `Escape` is available for pause overlays. |
-| `ski.exe` *(no sibling game)* | `false` | `false` | Windowed `NoGame` showcase (`src/scenes/no_game.c`) demonstrating toon lighting, particles, and engine status. |
-
----
-
-## 2. Boot Sequence
-
-1. **Defaults & CLI:** `SkiConfigSetDefaults(&cfg)` -> `SkiConfigParseCLI(&cfg, argc, argv)`. If `--help` is passed, `SkiConfigParseCLI` prints usage and returns `false` (clean exit `0`).
-2. **Path Discovery:** `SkiPathsInit(&paths, cfg.game_dir_arg)` resolves `engine_root` (`GetApplicationDirectory()`), `game_root` (CLI arg, `.lua` file arg, or zero-arg shipping fallback), and `save_root`.
-3. **Pre-Window Config:** `SkiConfigLoadConfLua(&cfg, &paths, ...)` executes `<game_root>/conf.lua` inside an isolated temporary Lua state before `InitWindow()`. Explicit CLI flags (`cli_set_*`) always override `conf.lua`.
-4. **Entry Re-Validation:** `SkiPathsApplyEntryScript(&paths, cfg.entry_script)` re-checks that the configured entry script exists inside `game_root`.
-5. **Window & GPU Init (windowed only):**
-    * `SetConfigFlags(SkiConfigBuildWindowFlags(&cfg))` -> `InitWindow(...)` -> `SetTargetFPS(...)`.
-    * Capture raylib's built-in `defaultShader` via a temporary `LoadMaterialDefault()` / `UnloadMaterial()` so models can safely detach shared shaders before unloading.
-    * Load the 4 core shaders via `SkiShadersReload(&shaders, &paths, defaultShader)`.
-6. **Subsystem Initialization:**
-    * Core: `SkiInputInit`, `SkiCameraInit`, `SkiAudioInit`, `SkiStorageInit`, `SkiDebugInit`, `SkiUIInit`.
-    * Render: `SkiAssetsInit`, `SkiTerrainInit`, `SkiEnvInit`, `SkiParticlesInit`, `SkiShadersLoadShadowmap`.
-    * World & Physics: `SkiEntitiesInit`, `SkiPhysicsCreate`, wire `SkiEntitiesSetDestroyCallback(&entities, SkiPhysicsOnEntityDestroyed, physics)`.
-    * Scene Manager: `SkiSceneInit` wired with `SkiSceneCleanupTargets` (`entities`, `assets`, `terrain`, `particles`, `SkiPhysicsClearScene`).
-7. **Lua VM & Game Runner:**
-    * Populate `SkiEngineContext` with pointers to all subsystems.
-    * `SkiLuaInit(engineCtx)` creates the sandboxed Lua 5.4 state and stores `&vm` in the Lua registry.
-    * `SkiGameRunnerInit(headless)` -> if `paths.has_game`, call `SkiGameRunnerBoot(&runner, &luaVM)` which binds all `engine.*` modules, attaches scene hooks, executes `entry_script`, and immediately calls `SkiSceneProcessPending(&scenes)` so initial `on_enter` errors surface at boot.
-
----
-
-## 3. `SkiEngineContext` Ownership Model
-
-Defined in `src/script/lua_vm.h`, `SkiEngineContext` is a non-owning pointer bag:
+All subsystems are allocated in `src/main.c` and wired into Lua via `SkiEngineContext` (`src/script/lua_vm.h`):
 
 ```c
 typedef struct SkiEngineContext {
     bool headless;
     const SkiPaths *paths;
-    SkiConfig *config;
+    const SkiConfig *config;
     SkiInput *input;
     SkiStorage *storage;
     SkiAudio *audio;
@@ -54,6 +19,7 @@ typedef struct SkiEngineContext {
     SkiParticleSystem *particles;
     SkiAssetCache *assets;
     SkiTerrain *terrain;
+    SkiTacticalOverlay *tactical;
     SkiCameraCtrl *camera;
     SkiUI *ui;
     SkiEntityPool *entities;
@@ -63,94 +29,127 @@ typedef struct SkiEngineContext {
 } SkiEngineContext;
 ```
 
-* `main()` / `RunHeadlessGame()` owns every struct on the stack (and `SkiPhysicsWorld *` on the heap).
-* Lua C bindings retrieve the context via `SkiLuaGetContext(L)`—never via file-scope global variables.
-* On `F6` hot-reload (`SkiGameRunnerReload`), `SkiEngineContext` pointers remain valid while each subsystem's scene-scoped state is reset and `SkiLuaReset(vm)` creates a fresh `lua_State`.
+### Cross-Subsystem Callbacks
+* **Entity -> Physics auto-detach:** `SkiEntitiesSetDestroyCallback(&entities, SkiPhysicsOnEntityDestroyed, physics)` guarantees destroying an entity automatically removes its Jolt body on flush.
+* **Scene -> Scoped Cleanup (`SkiSceneCleanupTargets`):** Switching base scenes clears non-persistent entities (`SkiEntitiesClearScene`), physics bodies/terrain (`SkiPhysicsClearScene`), particles (`SkiParticlesClear`), terrain (`SkiTerrainUnload`), and scene-scoped assets (`SkiAssetsUnloadScope(..., SKI_ASSET_SCOPE_SCENE)`). Note that `tactical` is retained-until-clear by Lua during a scene and cleared explicitly on `F6` full hot-reload (`game_runner.c`).
 
----
+## 2. Initialization & Reverse-Order Teardown (`src/main.c`)
 
-## 4. Per-Frame Execution Order (Windowed Game Mode)
+### Windowed Initialization Order
+1. `SkiConfigSetDefaults` -> `SkiConfigParseCLI` -> `SkiPathsInit` -> `SkiConfigLoadConfLua` -> `SkiPathsApplyEntryScript`
+2. `SetConfigFlags` -> `InitWindow` -> `SetTargetFPS` -> `SetExitKey(KEY_NULL)` (when `paths.has_game`)
+3. Non-GPU core: `SkiInputInit`, `SkiCameraInit`, `SkiAudioInit`, `SkiStorageInit`
+4. Capture `defaultShader` via `LoadMaterialDefault()` -> `SkiShadersReload`
+5. World & render: `SkiAssetsInit`, `SkiTerrainInit`, `SkiTacticalInit`, `SkiEntitiesInit`, `SkiPhysicsCreate` (+ destroy callback), `SkiEnvInit`, `SkiParticlesInit` (+ audio bind), `SkiShadersLoadShadowmap`
+6. Scene, debug & UI: `SkiSceneInit`, `SkiDebugInit`, `SkiUIInit`
+7. Scripting: `SkiLuaInit(engineCtx)` -> `SkiGameRunnerInit` -> `SkiGameRunnerBoot` (or `SkiNoGameInit` when no game folder is provided)
 
-The order in `src/main.c` is intentional—changing it breaks physics event delivery, raycasting, or pause overlays:
+### Reverse-Order Shutdown
+1. `SkiNoGameUnload` *(if active)*
+2. `SkiParticlesUnload` -> `SkiEnvUnload` -> `SkiShadersUnloadShadowmap`
+3. `SkiLuaSceneAttach(NULL, &scenes)` -> `SkiLuaShutdown`
+4. `SkiDebugShutdown` -> `SkiSceneShutdown`
+5. `SkiEntitiesSetDestroyCallback(&entities, NULL, NULL)` -> `SkiEntitiesShutdown`
+6. `SkiPhysicsDestroy` -> `SkiTacticalShutdown` -> `SkiTerrainUnload` -> `SkiAssetsUnloadAll`
+7. `SkiShadersUnload` -> `SkiUIClearCursor` -> `CloseWindow` -> `SkiAudioShutdown`
 
-1. **Delta Clamp & Time Tick:** Clamp raw frame `dt` to `0.1f`. Call `gameDt = SkiLuaTimeTick(&luaVM, dt, fixedDt)` (applies `engine.time.set_scale()`).
-2. **Input & Dev Controls:**
-    * `SkiInputUpdate(&input, dt)` (always unscaled so menus and hotkeys stay responsive at `time_scale = 0`).
-    * `#ifndef SKI_SHIPPING_BUILD`: `SkiDebugUpdate(&debugUI, dt)` (`F3`/`F4`), `KEY_F5` shader hot-reload (rebinds `env`, `particles`, `noGame`, `assets`, `terrain`).
-    * `KEY_F1` flags screenshot capture (saved at end of frame).
-    * `SkiGameRunnerUpdate(&runner, &luaVM, dt)` polls `F6`/`F7` and `.lua` file timestamps; resets `fixedAccum = 0.0f` if a reload fired.
-3. **Simulation Phase** *(skipped when `SkiLuaHasError(&luaVM)` is true so the error overlay stays frozen)*:
-    * `SkiSceneProcessPending(&scenes)` executes queued scene loads, reloads, and overlay pushes/pops.
-    * **If `!SkiSceneIsWorldPaused(&scenes)`:**
-        * Accumulate `fixedAccum += gameDt`; while `fixedAccum >= fixedDt` (default `1/60s`):
-            1. `SkiSceneFixedUpdate(&scenes, fixedDt)` — Lua sets velocities/forces.
-            2. `SkiPhysicsStep(physics, &entities, fixedDt)` — Jolt pre-syncs transforms, steps simulation, buffers contact events, post-syncs transforms back to `SkiEntityPool`.
-        * `SkiSceneUpdate(&scenes, gameDt)` — Lua reads `engine.physics.get_events()`, spawns/destroys entities, moves camera.
-        * `SkiEntitiesUpdateAnimations(&entities, &assets, gameDt)`
-        * `SkiEnvUpdate(&env, gameDt)`
-        * `SkiCameraUpdate(&camera, gameDt, &entities, &input, &terrain)`
-        * `SkiParticlesUpdate(&particles, gameDt, shadowFocus, camMoveSpeed)`
-    * **Else (world paused by overlay or `set_paused(true)`):**
-        * Fixed update, physics, animations, env, camera, and particles stay frozen.
-        * `SkiSceneUpdate(&scenes, dt)` ticks **only** active overlay scenes with unscaled `dt`.
-    * **End-of-tick flush:**
-        * `SkiPhysicsClearEvents(physics)` — clears events after Lua had its chance to consume them.
-        * `SkiEntitiesFlushDestroy(&entities)` — frees queued entities and fires `SkiPhysicsOnEntityDestroyed` to remove their Jolt bodies.
-4. **Render Pass 1 — Shadow Depth Map (`shadowMap`):**
-    * Build `lightCam = SkiEnvBuildLightCamera(&env, shadowFocus)` and texel-snapped ortho `lightProj = SkiEnvBuildSnappedLightProj(&env, lightView, cfg.shadow_resolution)`.
-    * Render `SkiTerrainDrawShadowPass` + `SkiEntitiesDrawShadowPass` (or `SkiNoGameDrawShadowPass`).
-    * Compute `lightVP = MatrixMultiply(lightView, lightProj)`.
-5. **World Ray & Audio Sync:**
-    * Fetch shaken `renderCam = SkiCameraGetRender(&camera, &particles)`.
-    * `SkiInputUpdateWorldRay(&input, renderCam, &terrain, fallbackY)` (raycasts mouse against terrain or fallback ground plane).
-    * `SkiAudioSetListener(&audio, renderCam)` and `SkiAudioUpdate(&audio, dt)` (pumps streaming music decks, crossfades, and 3D SFX loops).
-6. **Render Pass 2 — Main 3D & 2D Draw (`BeginDrawing` / `EndDrawing`):**
-    * `ClearBackground(SkiEnvGetClearColor(&env))` -> `SkiEnvPushUniforms(&env, &shaders, renderCam.position, lightVP)`.
-    * **3D (`BeginMode3D`):**
-        1. `SkiEnvDrawSkyDome(&env, renderCam.position)`
-        2. `SkiShadersBindExtraTextures(shadowMap, env.toon_ramp)` (texture slots 10 & 11)
-        3. `SkiTerrainDraw` -> `SkiEntitiesDrawToonPass` -> `SkiEntitiesDrawOutlinePass`
-        4. `SkiParticlesDrawToon` -> `SkiParticlesDrawUnlit`
-        5. `SkiDebugDraw3D(&debugUI, &dbgCtx)` (Jolt wireframes & mouse ray crosshair when `F4` enabled)
-    * `SkiShadersUnbindExtraTextures()`
-    * **2D Overlay:**
-        1. `SkiParticlesDrawSpeedLines2D`
-        2. `SkiNoGameDrawHUD` *(only when no game loaded)*
-        3. If `!luaErr`: `SkiUIBeginFrame` -> `SkiSceneDrawUI` (base scene then overlays bottom-to-top) -> `SkiUIEndFrame`.
-        4. If `luaErr`: `SkiGameRunnerDrawErrorOverlay(&runner, &luaVM)`.
-        5. Simple FPS badge (if `cfg.show_fps && !debugUI.visible`), `SkiDebugDraw2D` (`F3` panel), `F1` screenshot capture, and bottom-left status toast.
+## 3. Windowed Frame Loop Order (`src/main.c`)
 
----
+Every frame executes in strict deterministic order:
 
-## 5. Reverse-Order Teardown Contract
+1. **Frame Timing & Input:**
+   * Clamp `dt = GetFrameTime()` to `<= 0.1f`.
+   * `gameDt = SkiLuaTimeTick(&luaVM, dt, fixedDt)` (applies `engine.time.set_scale`).
+   * `SkiInputUpdate(&input, dt)` (always unscaled).
+2. **Dev Hotkeys & Hot-Reload *(compiled out under `SKI_SHIPPING_BUILD`)*:**
+   * `SkiDebugUpdate(&debugUI, dt)` (`F3` telemetry, `F4` physics wireframes).
+   * `F5`: `SkiShadersReload` -> rebinds `env`, `particles`, `noGame`, `assets`, `terrain`.
+   * `F1`: queues PNG screenshot capture.
+   * `SkiGameRunnerUpdate(&runner, &luaVM, dt)` (`F6` manual reload, `F7` toggle file-watcher auto-reload). On reload, resets `fixedAccum = 0.0f` and `entities.render_alpha = 1.0f`.
+3. **Simulation & Scene Update (when `gameMode && !luaErr`):**
+   * `SkiSceneProcessPending(&scenes)` â€” executes queued `load`, `reload`, `push_overlay`, `pop_overlay`, `clear_overlays`.
+   * If `!SkiSceneIsWorldPaused(&scenes)`:
+     * Fixed-step accumulator (`while (fixedAccum >= fixedDt)`):
+       1. `SkiEntitiesSnapshotPrevTransforms(&entities)` (captures pre-step transforms for 144 Hz interpolation).
+       2. `SkiSceneFixedUpdate(&scenes, fixedDt)` (flushes deferred destroys at end).
+       3. `SkiPhysicsStep(physics, &entities, fixedDt)`.
+       4. `fixedAccum -= fixedDt`.
+     * `entities.render_alpha = Clamp(fixedAccum / fixedDt, 0.0f, 1.0f)`.
+     * `SkiSceneUpdate(&scenes, gameDt)`.
+     * `SkiEntitiesUpdateAnimations(&entities, &assets, gameDt)`.
+     * `SkiEnvUpdate(&env, gameDt)`.
+     * **RTS Pause-Safe Camera Step:** `float camDt = (camera.mode == SKI_CAM_RTS) ? dt : gameDt;` -> `SkiCameraUpdate(&camera, camDt, &entities, &input, &terrain)`. Using unscaled `dt` in RTS mode allows smooth tactical panning/zooming when `engine.time.set_scale(0)` freezes battle simulation.
+     * `SkiParticlesUpdate(&particles, gameDt, SkiCameraGetShadowFocus(&camera), SkiCameraGetMoveSpeed(&camera))`.
+   * Else (world paused by manual pause or pausing overlay):
+     * `SkiSceneUpdate(&scenes, dt)` â€” base scene is skipped; topmost overlay ticks with unscaled `dt`.
+   * `SkiPhysicsClearEvents(physics)` -> `SkiEntitiesFlushDestroy(&entities)`.
+4. **Pass 1 â€” Texel-Snapped Shadow Depth Map (`shadowMap` FBO):**
+   * Build `lightCam` around `SkiCameraGetShadowFocus(&camera)` and texel-snapped orthographic `lightProj`.
+   * Draw `SkiTerrainDrawShadowPass` -> `SkiEntitiesDrawShadowPass`.
+   * Compute `lightVP = MatrixMultiply(lightView, lightProj)`.
+5. **Pass 2 â€” Main 3D Scene + Overlays + 2D UI:**
+   * Compute `renderCam = SkiCameraGetRender(&camera, &particles)`.
+   * Update cursor world ray (`SkiInputUpdateWorldRay`), 3D audio listener (`SkiAudioSetListener`), and streaming audio (`SkiAudioUpdate`).
+   * Feed camera position to entity pool for outline distance culling: `SkiEntitiesSetViewPos(&entities, renderCam.position)`.
+   * `SkiEnvPushUniforms(&env, &shaders, renderCam.position, lightVP)`.
+   * Inside `BeginMode3D(renderCam)`:
+     1. `SkiEnvDrawSkyDome(&env, renderCam.position)`
+     2. `SkiShadersBindExtraTextures(shadowMap, env.toon_ramp)` (slots 10 & 11)
+     3. `SkiTerrainDraw(&terrain, &shaders)`
+     4. `SkiTacticalDraw(&tactical, &terrain)` *(3D terrain-hugging rings/dots/lines/arrows/arcs)*
+     5. `SkiEntitiesDrawToonPass(&entities, &assets, &shaders)`
+     6. `SkiEntitiesDrawOutlinePass(&entities, &assets, &shaders, &env)`
+     7. `SkiParticlesDrawToon` -> `SkiParticlesDrawUnlit` -> `SkiDebugDraw3D`
+   * `SkiShadersUnbindExtraTextures()`.
+   * `SkiParticlesDrawSpeedLines2D(...)`.
+   * If `!luaErr`: `SkiUIBeginFrame(&ui, &input, dt)` -> `SkiSceneDrawUI(&scenes)` -> `SkiUIEndFrame(&ui)` -> `SkiUIDrawCursor(&ui, &assets)`.
+   * Draw Lua error overlay (if `luaErr`), FPS badge, `SkiDebugDraw2D`, screenshot capture, and status toast.
 
-Windowed shutdown must follow this exact sequence to prevent dangling callbacks, use-after-free in Jolt, or GL double-frees:
+## 4. Full Hot-Reload Cleanup Matrix (`src/script/game_runner.c`)
 
-```c
-if (hasNoGame) SkiNoGameUnload(&noGame);
-SkiParticlesUnload(&particles);
-SkiEnvUnload(&env);
-SkiShadersUnloadShadowmap(shadowMap);
-SkiLuaSceneAttach(NULL, &scenes);           // 1. Detach Lua hooks before closing VM
-SkiLuaShutdown(&luaVM);                     // 2. Close lua_State
-SkiDebugShutdown(&debugUI);                 // 3. Free wireframe heap buffer
-SkiSceneShutdown(&scenes);                  // 4. Exit scenes cleanly
-SkiEntitiesSetDestroyCallback(&entities, NULL, NULL); // 5. Prevent callback into dead Jolt world
-SkiEntitiesShutdown(&entities);             // 6. Free entity pool buffers
-SkiPhysicsDestroy(physics);                 // 7. Destroy Jolt world & release global Jolt refcount
-SkiTerrainUnload(&terrain);                 // 8. Unload terrain mesh + CPU height grid
-SkiAssetsUnloadAll(&assets);                // 9. Restore default_shader & unload models/textures/fonts
-SkiShadersUnload(&shaders);                 // 10. Unload the 4 shared GPU shaders
-CloseWindow();                              // 11. Destroy OpenGL context
-SkiAudioShutdown(&audio);                   // 12. Stop music/loops, unload sounds, CloseAudioDevice()
-```
+When `F6` or file-change auto-reload triggers `ResetGameSubsystemsForReload()`, every subsystem is reset to a pristine boot state before recreating the Lua VM:
 
----
+| Subsystem | Reset Action |
+| :--- | :--- |
+| `scenes` | `SkiSceneShutdown` and re-init preserving `SkiSceneCleanupTargets` |
+| `entities` | `render_alpha = 1.0f`, `SkiEntitiesSetOutlineMaxDist(0.0f)`, `ClearAll`, `FlushDestroy` |
+| `physics` | `SkiPhysicsClearScene` (bodies, terrain body, events) |
+| `terrain` | `SkiTerrainUnload` |
+| `tactical` | `SkiTacticalClear` |
+| `particles` | `Clear`, disable speed lines, wind, and smoke emitter |
+| `assets` | `SkiAssetsUnloadAll` |
+| `audio` | `StopMusic(0)`, `StopAllLoops`, `UnloadScope(SKI_AUDIO_SCOPE_SCENE)` |
+| `camera` | `SkiCameraReset` |
+| `ui` | `SetDefaultFont(INVALID)`, `SkiUIClearSkin`, `SkiUIClearCursor`, `ResetFocus` |
+| `env` | `SkiEnvApplyPreset(SKI_ENV_DAY)`, `SkiEnvClearPointLights` |
+| `input` | `SetCursorLocked(false)`, `RegisterDefaultActions` |
 
-## 6. Shipping Build Mode (`SKI_SHIPPING_BUILD`)
+## 5. Headless Execution & Built-In Self-Test Suite (`src/main.c`)
 
-When configured with `-DSKI_SHIPPING=ON` (`shipping` preset):
-* `SkiGameRunnerInit` sets `auto_reload_enabled = false`.
-* `SkiGameRunnerUpdate` returns early (disabling `F6`/`F7` and background `.lua` directory polling).
-* `main.c` compiles out `SkiDebugUpdate` (`F3`/`F4`) and `KEY_F5` shader hot-reload.
-* `F1` screenshots and the Lua error overlay remain available as safety nets.
+* `ski.exe --headless <game_dir>` runs `RunHeadlessGame()` up to 600 fixed ticks (or until `engine.scene.quit()`), exiting `0` on clean run and `1` on any Lua error. In headless mode, RTS camera ticks on `fixedDt`.
+* `ski.exe --headless` (no game dir) executes `RunHeadlessSelfTests()`:
+
+| Step | Subsystem Verified | Key Assertions |
+| :--- | :--- | :--- |
+| 7 | `assets` | Primitive deduplication + scoped unload invalidation |
+| 8 | `terrain` | Procedural hills, raycast hit, barycentric height & normal match |
+| 9 | `entity` | Deferred destroy, generational slot reuse, persistent flag survival |
+| 10 | `scene` | Deferred load, overlay world pause/resume, scoped physics & entity cleanup |
+| 11 | `input` | Default action registry + string token rebinding |
+| 12 | `camera_ctrl` | Top-down follow snap + camera shake displacement |
+| 13 | `audio` | Headless muted no-op + volume persistence |
+| 14 | `storage` | `..` traversal rejection + `cJSON` save/load/delete roundtrip |
+| 16 | `physics_jolt` | Terrain sync, dynamic landing, trigger enter, raycast, overlap sphere, auto-detach |
+| 17 | `debug_ui` | Headless safe no-op with zero wireframe allocation |
+| 18 | `ui` | Virtual 720p anchor layout + focusable widget counting |
+| 19 | `lua_vm` | Sandbox stripping (`io`/`os`/`debug`/`load`), `require('../')` block, VM reset |
+| 20 | `lua_scene` | `engine.scene.*` hooks, params pass-through, pausing overlay, reload |
+| 21 | `lua_core` | `input`, `audio`, `storage` JSON roundtrip, `time.set_scale` |
+| 22 | `lua_world` | `assets`, `entity`, `terrain`, `camera` Lua APIs |
+| 23 | `lua_gameplay` | `physics`, `env`, `particles`, `ui` Lua APIs |
+| 24 | `game_runner` | `SkiGameRunnerBindAll` table checks + clean no-game guard |
+| 26 | `audio` + `physics` | Streaming music bus headless safety + 180 u/s LinearCast CCD vs thin wall |
+| 27 | `entity` + `env` | `render_alpha` transform interpolation, `set_hit_flash`, `set_emissive`, `add_point_light` |
+| 28 | `camera` + `entity` | `SKI_CAM_RTS` altitude-to-pitch curve, `jump_to`, bounds clamping, `wind_sway`, `play_anim` `start_frame` |
+| 29 | `tactical` | `engine.tactical.*` ring/dot/line/arrow/arc/polyline queueing, height offset, headless no-op, `clear()` |
+| 30 | `ui` | `set_skin` 9-slice margins, `unit_card`, `marquee`, `is_hovered`, `set_cursor`/`clear_cursor`, `clear_skin` |
