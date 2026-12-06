@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>engine.ui — Ski Engine Docs</title>
+    <title>engine.ui &mdash; Ski Engine Docs</title>
     <link rel="stylesheet" href="../assets/style.css" />
 </head>
 <body data-root=".." data-page="api_ui">
@@ -16,31 +16,55 @@
         <article class="content">
             <h1><code>engine.ui</code></h1>
             <p class="lead">
-                Immediate-mode virtual 720p UI system designed for simultaneous mouse, keyboard, and gamepad navigation.
-                Always invoke UI functions inside your scene's <code>on_draw_ui()</code> hook.
+                Immediate-mode virtual 720p UI system supporting mouse, keyboard, and gamepad navigation,
+                9-slice sprite skins with automatic vector fallback, Total War-style unit cards, drag-selection marquees,
+                and custom sprite cursors. Always invoke UI functions inside <code>on_draw_ui()</code>.
             </p>
 
-            <h2 id="layout">Virtual Resolution, Anchors &amp; Focus</h2>
+            <h2 id="layout">Virtual Resolution, Anchors, Hover &amp; Focus</h2>
 
             <div class="fn-card" id="virtual">
                 <div class="fn-sig">virtual_size() / scale() / anchor_rect(anchor, ox, oy, w, h) / measure_text(text [, font_size [, font_id]])</div>
                 <div class="fn-meta"><span class="pill ret">w, h</span><span class="pill ret">SkiRect {x, y, w, h}</span></div>
                 <p>Height is fixed at <code>ui_reference_height</code> (default <code>720</code>) while virtual width expands cleanly on ultrawide screens. <code>anchor_rect</code> positions boxes relative to <code>"top_left"</code>, <code>"top_center"</code>, <code>"top_right"</code>, <code>"center_left"</code>, <code>"center"</code>, <code>"center_right"</code>, <code>"bottom_left"</code>, <code>"bottom_center"</code>, or <code>"bottom_right"</code>.</p>
-                <div class="code-block"><pre><code class="language-lua">local hud   = engine.ui.anchor_rect("top_left", 16, 46, 300, 114)
-local modal = engine.ui.anchor_rect("center", 0, 0, 420, 340)</code></pre></div>
             </div>
 
             <div class="fn-card" id="focus">
-                <div class="fn-sig">set_default_font(font_id) / set_focus(index) / reset_focus() / get_focus()</div>
-                <p>Sets a global fallback UI font or manages gamepad/keyboard focus indices. Always call <code>engine.ui.reset_focus()</code> inside <code>on_enter()</code> of menus and overlays so focus starts on the first widget.</p>
+                <div class="fn-sig">set_default_font(font_id) / set_focus(index) / reset_focus() / get_focus() / is_hovered(rect)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Manages default font, gamepad/keyboard focus indices, and virtual-space pointer hit-testing. <code>is_hovered(rect)</code> normalizes negative width/height rectangles and is ideal for blocking world clicks when the cursor is over HUD panels.</p>
             </div>
 
-            <h2 id="primitives">Backdrops, Panels, Images, Labels &amp; Bars</h2>
+            <h2 id="skin">9-Slice Sprite Skin &amp; Custom Cursors</h2>
+
+            <div class="fn-card" id="set-skin">
+                <div class="fn-sig">set_skin(skin | nil) / clear_skin() / has_skin()</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">auto vector fallback</span></div>
+                <p>Configures a global 9-slice sprite skin (<code>SkiUISkinOpts</code>) applied automatically to <code>panel</code>, 4-state <code>button</code>, <code>progress_bar</code>, <code>card</code>, <code>unit_card</code>, and <code>marquee</code>. Pass <code>nil</code> or call <code>clear_skin()</code> to revert to vector drawing.</p>
+                <table>
+                    <thead><tr><th><code>SkiUISkinOpts</code> Field</th><th>Type</th><th>Notes</th></tr></thead>
+                    <tbody>
+                    <tr><td><code>panel_tex</code>, <code>panel_slice</code>, <code>panel_tint</code></td><td><code>SkiAssetId</code>, <code>SkiUISliceInput</code>, <code>SkiColor</code></td><td>9-slice frame for <code>engine.ui.panel</code></td></tr>
+                    <tr><td><code>btn_normal_tex</code>, <code>btn_hover_tex</code>, <code>btn_pressed_tex</code>, <code>btn_disabled_tex</code>, <code>btn_slice</code></td><td><code>SkiAssetId</code>, <code>SkiUISliceInput</code></td><td>4-state sprite buttons</td></tr>
+                    <tr><td><code>bar_bg_tex</code>, <code>bar_fill_tex</code>, <code>bar_slice</code>, <code>bar_pad_x</code>, <code>bar_pad_y</code></td><td><code>SkiAssetId</code>, <code>SkiUISliceInput</code>, <code>number</code></td><td>Sprite-framed progress bar with inner padding</td></tr>
+                    <tr><td><code>card_tex</code>, <code>card_hover_tex</code>, <code>card_selected_tex</code>, <code>card_slice</code></td><td><code>SkiAssetId</code>, <code>SkiUISliceInput</code></td><td>9-slice frames for <code>card</code> and <code>unit_card</code></td></tr>
+                    <tr><td><code>marquee_tex</code>, <code>marquee_slice</code>, <code>marquee_tint</code>, <code>marquee_fill</code>, <code>marquee_border</code></td><td><code>SkiAssetId</code>, <code>SkiUISliceInput</code>, <code>SkiColor</code></td><td>9-slice or vector drag-selection marquee styling</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="fn-card" id="cursor">
+                <div class="fn-sig">set_cursor(tex_id | nil [, opts]) / clear_cursor()</div>
+                <p>Replaces the OS pointer with a custom sprite drawn after all UI widgets. Optional <code>opts</code> (<code>SkiUICursorOpts</code>): <code>{ hotspot_x, hotspot_y, width, height, tint }</code>. Automatically restores the OS cursor if cleared, on <code>F6</code> reload, or if the texture is unloaded.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.ui.set_cursor(sword_cursor_tex, { hotspot_x = 4, hotspot_y = 4, width = 32, height = 32 })</code></pre></div>
+            </div>
+
+            <h2 id="primitives">Backdrops, Panels, Images, Labels, Bars &amp; Marquee</h2>
 
             <div class="fn-card" id="panel-backdrop">
                 <div class="fn-sig">dim_backdrop([alpha]) / panel(rect [, opts])</div>
                 <div class="fn-meta"><span class="pill">alpha default: 0.55</span></div>
-                <p>Draws a full-screen translucent scrim behind overlays, or a themed rounded panel. Optional <code>opts</code>: <code>{ bg, border, border_thickness, roundness }</code>.</p>
+                <p>Draws a full-screen translucent scrim behind overlays, or a skinned/vector panel. Optional <code>opts</code>: <code>{ bg, border, border_thickness, roundness, tint }</code> (<code>tint</code> tints the active 9-slice <code>panel_tex</code>).</p>
             </div>
 
             <div class="fn-card" id="images">
@@ -56,53 +80,56 @@ local modal = engine.ui.anchor_rect("center", 0, 0, 420, 340)</code></pre></div>
 
             <div class="fn-card" id="progress-bar">
                 <div class="fn-sig">engine.ui.progress_bar(rect, value_01 [, opts])</div>
-                <p>Draws a clamped <code>[0..1]</code> progress bar. Optional <code>opts</code>: <code>{ fill_color, bg_color, text, font }</code>.</p>
-                <div class="code-block"><pre><code class="language-lua">engine.ui.progress_bar({ x = 28, y = 58, w = 260, h = 24 }, hp / max_hp, {
-    fill_color = "red",
-    text = string.format("HP  %d / %d", hp, max_hp)
-})</code></pre></div>
+                <p>Draws a clamped <code>[0..1]</code> progress bar (using active skin textures if configured). Optional <code>opts</code>: <code>{ fill_color, bg_color, text, font }</code>.</p>
             </div>
 
-            <h2 id="interactive">Interactive Widgets (Mouse + Gamepad + Keyboard)</h2>
+            <div class="fn-card" id="marquee">
+                <div class="fn-sig">engine.ui.marquee(rect [, opts])</div>
+                <p>Draws a 9-slice sprite or translucent vector drag-selection box. Accepts negative width/height rectangles directly from mouse drag deltas. Optional <code>opts</code> (<code>SkiUIMarqueeOpts</code>): <code>{ tex, tint, fill, border }</code>.</p>
+            </div>
+
+            <h2 id="interactive">Interactive Widgets (Buttons, Choice Cards &amp; Unit Cards)</h2>
 
             <div class="fn-card" id="button">
                 <div class="fn-sig">engine.ui.button(rect, label [, opts_or_enabled])</div>
                 <div class="fn-meta"><span class="pill ret">boolean clicked</span></div>
-                <p>Draws a focusable button and returns <code>true</code> on the frame it is left-clicked or confirmed via <code>confirm</code> (<code>Pad A</code> / <code>Enter</code> / <code>Space</code>). Third arg accepts a boolean (<code>enabled</code>) or <code>{ enabled, font }</code>.</p>
-                <div class="code-block"><pre><code class="language-lua">if engine.ui.button({ x = bx, y = by, w = 240, h = 46 }, "PLAY ARENA", true) then
-    engine.scene.load("play")
-end</code></pre></div>
+                <p>Draws a focusable 4-state button (normal, hover, pressed, disabled) and returns <code>true</code> on click or <code>confirm</code>. Third arg accepts a boolean (<code>enabled</code>) or <code>{ enabled, font }</code>.</p>
             </div>
 
             <div class="fn-card" id="card">
                 <div class="fn-sig">engine.ui.card(rect, opts)</div>
                 <div class="fn-meta"><span class="pill ret">boolean picked</span></div>
-                <p>Draws a rich selectable choice card with an accent stripe, title, subtitle, optional icon, wrapped body text, and animated focus highlight. Ideal for roguelite level-up screens or character select.</p>
+                <p>Draws a selectable choice card with accent stripe, title, subtitle, optional icon, wrapped body text, and focus highlight. Fields: <code>{ title, subtitle, body, accent, icon, font }</code>.</p>
+            </div>
+
+            <div class="fn-card" id="unit-card">
+                <div class="fn-sig">engine.ui.unit_card(rect, opts)</div>
+                <div class="fn-meta"><span class="pill ret">clicked, hovered</span></div>
+                <p>Draws an elevating Total War-style RTS unit card (lifts <code>-10</code> when selected, <code>-5</code> when hovered) with portrait, optional banner, hotkey badge, headcount, HP/morale bars, and pulsing routing tint.</p>
                 <table>
-                    <thead><tr><th><code>opts</code> Field</th><th>Type</th><th>Description</th></tr></thead>
+                    <thead><tr><th><code>SkiUIUnitCardOpts</code> Field</th><th>Type</th><th>Description</th></tr></thead>
                     <tbody>
-                    <tr><td><code>title</code></td><td>string</td><td>Primary card heading</td></tr>
-                    <tr><td><code>subtitle</code></td><td>string</td><td>Secondary tag (e.g., <code>"Rank 2"</code>)</td></tr>
-                    <tr><td><code>body</code></td><td>string</td><td>Auto-wrapped description copy</td></tr>
-                    <tr><td><code>accent</code></td><td><code>SkiColor</code></td><td>Header highlight &amp; accent bar color</td></tr>
-                    <tr><td><code>icon</code></td><td><code>SkiAssetId</code></td><td>Optional cached texture icon</td></tr>
-                    <tr><td><code>font</code></td><td><code>SkiAssetId</code></td><td>Optional font override</td></tr>
+                    <tr><td><code>portrait</code> / <code>banner</code></td><td><code>SkiAssetId</code></td><td>Unit portrait texture and optional top-left faction/class icon</td></tr>
+                    <tr><td><code>label</code> / <code>count_text</code></td><td><code>string</code></td><td>Top-right control group badge (e.g. <code>"1"</code>) and bottom headcount (e.g. <code>"24/24"</code>)</td></tr>
+                    <tr><td><code>hp</code> / <code>morale</code></td><td><code>number</code></td><td><code>0..1</code> bar ratios (pass <code>morale &lt; 0</code> to hide morale bar)</td></tr>
+                    <tr><td><code>hp_color</code> / <code>morale_color</code> / <code>accent</code></td><td><code>SkiColor</code></td><td>Bar and fallback accent colors</td></tr>
+                    <tr><td><code>selected</code> / <code>routing</code> / <code>enabled</code></td><td><code>boolean</code></td><td>Selection lift, pulsing routing tint, and click enable</td></tr>
                     </tbody>
                 </table>
-                <div class="code-block"><pre><code class="language-lua">if engine.ui.card(rc, {
-    title = "Orbital Saw",
-    subtitle = "Rank 1",
-    body = "Adds a spinning blade orbiting you that shreds nearby foes.",
-    accent = "magenta"
-}) then
-    apply_upgrade("orbit_blade")
-    engine.scene.pop_overlay()
-end</code></pre></div>
+                <div class="code-block"><pre><code class="language-lua">local clicked, hovered = engine.ui.unit_card({ x = cx, y = 576, w = 88, h = 128 }, {
+    portrait = unit.icon,
+    label = tostring(unit.group or ""),
+    count_text = string.format("%d/%d", unit.alive, unit.max_men),
+    hp = unit.alive / unit.max_men,
+    morale = unit.morale,
+    selected = unit.selected,
+    routing = unit.routing
+})</code></pre></div>
             </div>
 
             <footer class="page-footer">
                 <span>&larr; <a href="particles.html">engine.particles</a></span>
-                <span>Next: <a href="../tutorials/01_first_scene.html">Tutorial 1: First 3D Scene &rarr;</a></span>
+                <span>Next: <a href="tactical.html">engine.tactical &rarr;</a></span>
             </footer>
         </article>
     </main>

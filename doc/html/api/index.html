@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Lua API Reference &amp; Shared Types — Ski Engine Docs</title>
+    <title>Lua API Reference &amp; Shared Types &mdash; Ski Engine Docs</title>
     <link rel="stylesheet" href="../assets/style.css" />
 </head>
 <body data-root=".." data-page="api_index">
@@ -17,7 +17,7 @@
             <h1>Lua API Reference &amp; Shared Types</h1>
             <p class="lead">
                 All Ski Engine runtime APIs live under the global <code>engine</code> table in Lua 5.4.
-                This page documents root globals, handle semantics, and shared value formats accepted across modules.
+                This page documents root globals, handle semantics, and shared value formats accepted across all 14 modules.
             </p>
 
             <h2 id="globals">Root <code>engine</code> Globals</h2>
@@ -51,13 +51,15 @@
 
             <h2 id="shared-types">Shared Value Types</h2>
 
-            <h3 id="type-vec3"><code>SkiVec3</code></h3>
+            <h3 id="type-vec3"><code>SkiVec3</code> &amp; <code>SkiXZPoint</code></h3>
             <p>Accepted by position, rotation, scale, offset, and velocity fields. Both array-style and named-key tables work:</p>
-            <div class="code-block"><pre><code class="language-lua">{ 0, 2.5, -4 }               -- array form [1]=x, [2]=y, [3]=z
-{ x = 0, y = 2.5, z = -4 }   -- named form (omitted fields default to 0)</code></pre></div>
+            <div class="code-block"><pre><code class="language-lua">{ 0, 2.5, -4 }               -- SkiVec3 array form [1]=x, [2]=y, [3]=z
+{ x = 0, y = 2.5, z = -4 }   -- SkiVec3 named form (omitted fields default to 0)
+{ 12.0, -8.5 }               -- SkiXZPoint array form [1]=x, [2]=z (engine.tactical.polyline)
+{ x = 12.0, z = -8.5 }       -- SkiXZPoint named form</code></pre></div>
 
             <h3 id="type-color"><code>SkiColor</code> &amp; <code>SkiRgb01</code></h3>
-            <p>UI, entity tint, terrain, and particle APIs accept named color strings or RGBA byte tables (<code>0..255</code>). Environment lighting setters (<code>SkiRgb01</code>) accept either normalized floats (<code>0..1</code>), <code>0..255</code> bytes, or named colors.</p>
+            <p>UI, entity tint, terrain, tactical overlay, and particle APIs accept named color strings or RGBA byte tables (<code>0..255</code>). Environment lighting setters (<code>SkiRgb01</code>) accept either normalized floats (<code>0..1</code>), <code>0..255</code> bytes, or named colors.</p>
             <table>
                 <thead>
                 <tr><th>Format</th><th>Examples</th></tr>
@@ -78,23 +80,28 @@
                 </tbody>
             </table>
 
-            <h3 id="type-rect"><code>SkiRectInput</code></h3>
-            <p>Used by all <code>engine.ui.*</code> widgets. Coordinates are in virtual 720p pixels:</p>
+            <h3 id="type-rect"><code>SkiRectInput</code> &amp; <code>SkiUISliceInput</code></h3>
+            <p>Used by all <code>engine.ui.*</code> widgets (virtual 720p pixels) and 9-slice sprite skin margins (texture pixels):</p>
             <div class="code-block"><pre><code class="language-lua">{ x = 16, y = 16, w = 280, h = 48 }         -- standard SkiRect (returned by anchor_rect)
 { x = 16, y = 16, width = 280, height = 48 } -- long keys
-{ 16, 16, 280, 48 }                          -- positional array</code></pre></div>
+{ 16, 16, 280, 48 }                          -- positional array
+
+-- SkiUISliceInput (for engine.ui.set_skin):
+12                                           -- uniform margin on all 4 sides
+{ 10, 12, 10, 12 }                           -- { left, top, right, bottom }
+{ left = 6, top = 4, right = 6, bottom = 4 } -- named margins</code></pre></div>
 
             <h3 id="type-scope"><code>SkiScope</code></h3>
             <p>Controls whether an asset or sound is automatically unloaded on full scene switches (<code>engine.scene.load</code>):</p>
             <ul>
-                <li><code>"scene"</code> *(default)* — automatically unloaded when leaving the current base scene.</li>
-                <li><code>"persistent"</code> — survives scene transitions until explicitly unloaded or full <code>F6</code> hot-reload.</li>
+                <li><code>"scene"</code> <em>(default)</em> &mdash; automatically unloaded when leaving the current base scene.</li>
+                <li><code>"persistent"</code> &mdash; survives scene transitions until explicitly unloaded or full <code>F6</code> hot-reload.</li>
             </ul>
 
             <h3 id="type-layers"><code>SkiPhysicsLayer</code> &amp; <code>SkiLayerMask</code></h3>
             <p>Built-in collision layers: <code>"default"</code>, <code>"terrain"</code>, <code>"player"</code>, <code>"enemy"</code>, <code>"projectile"</code>, <code>"pickup"</code>, <code>"prop"</code>, <code>"trigger"</code>. Spatial queries (<code>raycast</code>, <code>overlap_sphere</code>) accept <code>nil</code>/<code>"all"</code>, a single layer name, or a list such as <code>{ "enemy", "prop" }</code>.</p>
 
-            <h2 id="modules">All Modules</h2>
+            <h2 id="modules">All 14 Modules</h2>
             <div class="card-grid">
                 <a class="card" href="scene.html"><h3>engine.scene</h3><p>Scene registry, transitions, overlays, pause, quit.</p></a>
                 <a class="card" href="input.html"><h3>engine.input</h3><p>Action bindings, sticks, triggers, cursor world hit.</p></a>
@@ -102,13 +109,14 @@
                 <a class="card" href="storage.html"><h3>engine.storage</h3><p>Sandboxed text and JSON saves inside <code>saves/</code>.</p></a>
                 <a class="card" href="time.html"><h3>engine.time</h3><p>Scaled/unscaled clocks, fixed dt, slow-mo scale.</p></a>
                 <a class="card" href="assets.html"><h3>engine.assets</h3><p>Models, primitives, textures, UTF-8 fonts, scopes.</p></a>
-                <a class="card" href="entity.html"><h3>engine.entity</h3><p>Spawn, transforms, tints, animations, tags.</p></a>
+                <a class="card" href="entity.html"><h3>engine.entity</h3><p>Spawn, transforms, GPU skinning, hit-flash, wind sway.</p></a>
                 <a class="card" href="terrain.html"><h3>engine.terrain</h3><p>Flat planes, heightmaps, hills, CPU height/raycast.</p></a>
-                <a class="card" href="camera.html"><h3>engine.camera</h3><p>Top-down follow, orbital, free, fixed, planar basis.</p></a>
+                <a class="card" href="camera.html"><h3>engine.camera</h3><p>Top-down, RTS altitude-pitch, orbital, free, fixed.</p></a>
                 <a class="card" href="physics.html"><h3>engine.physics</h3><p>Jolt bodies, CCD, impulses, events, spatial queries.</p></a>
-                <a class="card" href="env.html"><h3>engine.env</h3><p>Presets, sun, sky, fog, cel styles, ink outlines.</p></a>
+                <a class="card" href="env.html"><h3>engine.env</h3><p>Presets, sun, sky, 12 cel point lights, cel styles, outlines.</p></a>
                 <a class="card" href="particles.html"><h3>engine.particles</h3><p>Explosions, smoke, wind/leaves, speed lines, SFX.</p></a>
-                <a class="card" href="ui.html"><h3>engine.ui</h3><p>Virtual 720p panels, 9-slice, bars, buttons, cards.</p></a>
+                <a class="card" href="ui.html"><h3>engine.ui</h3><p>Virtual 720p UI, 9-slice skins, unit cards, marquee, cursors.</p></a>
+                <a class="card" href="tactical.html"><h3>engine.tactical</h3><p>Terrain-hugging 3D rings, dots, lines, arrows, firing arcs.</p></a>
             </div>
 
             <footer class="page-footer">

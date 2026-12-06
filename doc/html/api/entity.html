@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>engine.entity — Ski Engine Docs</title>
+    <title>engine.entity &mdash; Ski Engine Docs</title>
     <link rel="stylesheet" href="../assets/style.css" />
 </head>
 <body data-root=".." data-page="api_entity">
@@ -16,8 +16,9 @@
         <article class="content">
             <h1><code>engine.entity</code></h1>
             <p class="lead">
-                Contiguous generational pool of up to <strong>4,096</strong> 3D world entities supporting cached models,
-                per-entity toon finishes, skeletal animations, category tags, deferred destruction, and automatic Jolt body detachment.
+                Contiguous generational pool of up to <strong>4,096</strong> 3D world entities supporting 144 Hz transform interpolation,
+                OpenGL 3.3 GPU hardware skinning, pose-sorted draw batching, emissive/hit-flash combat FX, vertex wind sway,
+                outline distance culling, and automatic Jolt body detachment.
             </p>
 
             <h2 id="spawn-desc"><code>SkiEntitySpawnDesc</code> Table</h2>
@@ -32,6 +33,8 @@
                 <tr><td><code>spec_strength</code></td><td><code>number</code></td><td><code>0.24</code></td><td>Toon specular highlight intensity</td></tr>
                 <tr><td><code>spec_shininess</code></td><td><code>number</code></td><td><code>96.0</code></td><td>Specular tightness exponent</td></tr>
                 <tr><td><code>rim_strength</code></td><td><code>number</code></td><td><code>0.22</code></td><td>Fresnel rim-light intensity</td></tr>
+                <tr><td><code>emissive</code></td><td><code>number</code></td><td><code>0.0</code></td><td>Unshadowed glow boost (<code>0.0..4.0</code>)</td></tr>
+                <tr><td><code>wind_sway</code></td><td><code>number</code></td><td><code>0.0</code></td><td>Vertex wind sway amplitude for trees/banners (<code>0.0..2.0</code>)</td></tr>
                 <tr><td><code>tag</code></td><td><code>integer</code></td><td><code>0</code></td><td>Gameplay category integer for <code>find_by_tag</code></td></tr>
                 <tr><td><code>visible</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Include in toon render pass</td></tr>
                 <tr><td><code>cast_shadow</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Include in directional shadow map</td></tr>
@@ -46,12 +49,11 @@
                 <div class="fn-sig">engine.entity.spawn([desc_or_model])</div>
                 <div class="fn-meta"><span class="pill ret">SkiEntityId | nil</span><span class="pill">max 4096 active</span></div>
                 <p>Spawns a new entity from a descriptor table or directly from a <code>SkiAssetId</code> model handle. Pass nothing to spawn an invisible logic/anchor entity.</p>
-                <div class="code-block"><pre><code class="language-lua">local mesh = engine.assets.load_primitive("cylinder", { radius = 0.45, height = 1.4, slices = 18 })
-local player = engine.entity.spawn({
-    model = mesh,
-    position = { 0, 1.0, 0 },
-    tint = "skyblue",
-    tag = 1
+                <div class="code-block"><pre><code class="language-lua">local tree = engine.entity.spawn({
+    model = tree_mesh,
+    position = { 12, ground_y, -8 },
+    wind_sway = 0.28,
+    outline = false
 })</code></pre></div>
             </div>
 
@@ -66,7 +68,7 @@ local player = engine.entity.spawn({
             <div class="fn-card" id="position">
                 <div class="fn-sig">set_position(id, x, y, z) / get_position(id)</div>
                 <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill ret">x, y, z | nil</span></div>
-                <p>Reads or sets world-space coordinates. Any script-side edits are synced into Jolt automatically before the next physics step.</p>
+                <p>Reads or sets world-space coordinates. Entities with attached Jolt bodies automatically interpolate between 60 Hz physics ticks for smooth 144 Hz+ rendering, while direct <code>set_position</code> calls snap immediately.</p>
             </div>
 
             <div class="fn-card" id="rotation">
@@ -87,21 +89,34 @@ local player = engine.entity.spawn({
                 <p>Returns the entity's transformed world-space axis-aligned bounding box derived from its model's local bounds.</p>
             </div>
 
-            <h2 id="appearance">Appearance, Flags &amp; Models</h2>
+            <h2 id="appearance">Appearance, Combat FX, Wind Sway &amp; Outlines</h2>
 
             <div class="fn-card" id="tint">
                 <div class="fn-sig">set_tint(id, color_or_r [, g, b [, a]]) / get_tint(id)</div>
                 <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill ret">r, g, b, a | nil</span></div>
-                <p>Changes the entity's tint (great for white hit-flash feedback when enemies take damage).</p>
-                <div class="code-block"><pre><code class="language-lua">engine.entity.set_tint(enemy_id, "white")
--- Or RGBA bytes:
-engine.entity.set_tint(enemy_id, 255, 90, 90, 255)</code></pre></div>
+                <p>Changes the entity's albedo tint multiplier (e.g., team colors or status tints).</p>
             </div>
 
             <div class="fn-card" id="finish">
                 <div class="fn-sig">set_material_finish(id, spec_strength, spec_shininess, rim_strength)</div>
                 <div class="fn-meta"><span class="pill ret">boolean</span></div>
                 <p>Adjusts per-entity toon specular and Fresnel rim intensity (for glossy armor, matte stone, or glowing pickups).</p>
+            </div>
+
+            <div class="fn-card" id="emissive-flash">
+                <div class="fn-sig">set_emissive(id, strength) / set_hit_flash(id, amount [, color])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">emissive: 0..4</span><span class="pill">hit_flash: 0..1</span></div>
+                <p><code>set_emissive</code> adds an unshadowed glow boost (ideal for projectiles, magic blades, and crystals). <code>set_hit_flash</code> mixes a post-lighting arcade flash color (default white) even inside deep shadows.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.entity.set_emissive(bolt_id, 0.55)
+engine.entity.set_hit_flash(enemy_id, 1.0, "white") -- decay back to 0 over ~0.1s</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="wind-sway">
+                <div class="fn-sig">set_wind_sway(id, amount) / set_outline_max_dist(max_dist)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">sway: 0..2</span><span class="pill">max_dist: 0 = unlimited</span></div>
+                <p><code>set_wind_sway</code> applies height-weighted vertex wind displacement in both <code>toon.vs</code> and <code>outline.vs</code> (ideal for trees, grass, and swaying war banners). <code>set_outline_max_dist</code> culls entity inverted-hull outlines beyond <code>max_dist</code> world units from the active camera to keep large RTS battles fast.</p>
+                <div class="code-block"><pre><code class="language-lua">engine.entity.set_wind_sway(banner_id, 0.45)
+engine.entity.set_outline_max_dist(52.0) -- skip outlines on distant soldiers</code></pre></div>
             </div>
 
             <div class="fn-card" id="visibility-flags">
@@ -116,24 +131,20 @@ engine.entity.set_tint(enemy_id, 255, 90, 90, 255)</code></pre></div>
                 <p>Swaps or clears the cached 3D model attached to an entity at runtime.</p>
             </div>
 
-            <h2 id="anim-tags">Skeletal Animation &amp; Tags</h2>
+            <h2 id="anim-tags">Skeletal Animation (GPU Skinning) &amp; Tags</h2>
 
             <div class="fn-card" id="anim">
-                <div class="fn-sig">play_anim(id, anim_index [, loop [, fps]]) / stop_anim(id)</div>
-                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">loop default: true</span><span class="pill">fps default: 30.0</span></div>
-                <p>Plays a 0-based animation clip on a rigged model loaded with <code>load_animations = true</code>. Frames advance automatically every frame unless the world is paused.</p>
-                <div class="code-block"><pre><code class="language-lua">if engine.assets.model_anim_count(hero_mesh) > 1 then
-    engine.entity.play_anim(player, 1, true, 30.0) -- run cycle
-end</code></pre></div>
+                <div class="fn-sig">play_anim(id, anim_index [, loop [, fps [, start_frame]]]) / stop_anim(id)</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">loop: true</span><span class="pill">fps: 30.0</span><span class="pill">GPU skinning &le; 128 bones</span></div>
+                <p>Plays a 0-based animation clip on a rigged <code>.glb</code> loaded with <code>load_animations = true</code>. Pass optional <code>start_frame</code> to desynchronize regiments so soldiers don't march in lockstep. Models with <code>1..128</code> bones automatically use OpenGL 3.3 GPU hardware skinning and pose-sorted draw batching across Shadow, Toon, and Outline passes.</p>
+                <div class="code-block"><pre><code class="language-lua">local phase = math.random() * 24.0
+engine.entity.play_anim(soldier_id, ANIM_MARCH, true, 30.0, phase)</code></pre></div>
             </div>
 
             <div class="fn-card" id="tags">
                 <div class="fn-sig">set_tag(id, tag) / get_tag(id) / find_by_tag(tag)</div>
                 <div class="fn-meta"><span class="pill ret">SkiEntityId[]</span></div>
                 <p>Assigns an integer category tag and collects all active entities sharing that tag into a Lua array.</p>
-                <div class="code-block"><pre><code class="language-lua">local TAG_ENEMY = 2
-local enemies = engine.entity.find_by_tag(TAG_ENEMY)
-engine.log("Active enemies:", #enemies)</code></pre></div>
             </div>
 
             <footer class="page-footer">

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>engine.tactical &mdash; Ski Engine Docs</title>
+    <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-root=".." data-page="api_tactical">
+<header class="topbar" id="topbar"></header>
+
+<div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content-wrap">
+        <article class="content">
+            <h1><code>engine.tactical</code></h1>
+            <p class="lead">
+                Retained-until-clear 3D terrain-hugging tactical overlay renderer (up to <strong>2,048</strong> queued primitives)
+                drawn right after terrain and beneath entities. Ideal for RTS unit selection rings, RMB formation ghost dots,
+                movement arrows, and archer firing arcs.
+            </p>
+
+            <h2 id="lifecycle">Buffer Lifecycle &amp; Height Offset</h2>
+
+            <div class="fn-card" id="clear-count">
+                <div class="fn-sig">clear() / count() / set_height_offset(y_offset) / get_height_offset()</div>
+                <div class="fn-meta"><span class="pill ret">integer</span><span class="pill ret">number</span><span class="pill">default y_offset: 0.09</span></div>
+                <p>Queued primitives persist across frames until you call <code>clear()</code> (most games call <code>clear()</code> at the top of <code>on_update()</code> and rebuild active markers). Every vertex samples <code>engine.terrain.get_height(x, z) + y_offset</code> so markers hug rolling hills without z-fighting.</p>
+            </div>
+
+            <h2 id="primitives">Terrain-Hugging Primitives</h2>
+
+            <div class="fn-card" id="ring">
+                <div class="fn-sig">engine.tactical.ring(x, z, radius [, opts])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Draws a terrain-hugging selection or perimeter ring with optional subdivided translucent fill. <code>opts</code> accepts a <code>SkiColor</code> or <code>SkiTacticalRingOpts</code>: <code>{ thickness, color, fill_color, segments, dashed, y_offset }</code>.</p>
+            </div>
+
+            <div class="fn-card" id="dot">
+                <div class="fn-sig">engine.tactical.dot(x, z, radius [, opts])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Draws a filled ground pip (e.g., individual soldier placement preview during RMB formation drag). <code>opts</code> accepts a <code>SkiColor</code> or <code>SkiTacticalDotOpts</code>: <code>{ color, border_color, segments, y_offset }</code>.</p>
+            </div>
+
+            <div class="fn-card" id="line-arrow">
+                <div class="fn-sig">line(x1, z1, x2, z2 [, opts]) / arrow(x1, z1, x2, z2 [, opts])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">auto-subdivided</span></div>
+                <p>Draws terrain-following ribbons subdivided across hills (solid or dashed). <code>line</code> accepts <code>{ width, color, dashed, dash_length, y_offset }</code>; <code>arrow</code> adds <code>{ head_width, head_length }</code>.</p>
+            </div>
+
+            <div class="fn-card" id="arc">
+                <div class="fn-sig">engine.tactical.arc(x, z, inner_radius, outer_radius, yaw_deg, sweep_deg [, opts])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span><span class="pill">yaw_deg: 0 = +Z, 90 = +X</span></div>
+                <p>Draws a radially subdivided firing or vision sector with optional translucent fill and perimeter border. <code>opts</code> (<code>SkiTacticalArcOpts</code>): <code>{ thickness, color, fill_color, segments, y_offset }</code>.</p>
+            </div>
+
+            <div class="fn-card" id="polyline">
+                <div class="fn-sig">engine.tactical.polyline(points [, opts])</div>
+                <div class="fn-meta"><span class="pill ret">boolean</span></div>
+                <p>Draws a multi-segment terrain-hugging path from an array of <code>SkiXZPoint</code> tables (<code>{ x, z }</code> or <code>{ x = ..., z = ... }</code>). Set <code>arrow_end = true</code> in <code>opts</code> to terminate the final segment with an arrowhead.</p>
+            </div>
+
+            <h2 id="example">RTS Tactical Preview Example</h2>
+            <div class="code-block"><pre><code class="language-lua">function Battle:draw_tactical_markers()
+    engine.tactical.clear()
+
+    -- Selected unit ring + archer firing arc
+    engine.tactical.ring(unit.x, unit.z, 3.2, {
+        thickness = 0.22,
+        color = "lime",
+        fill_color = { 80, 220, 110, 40 }
+    })
+    engine.tactical.arc(unit.x, unit.z, 3.5, 28.0, unit.yaw_deg, 70.0, {
+        color = "gold",
+        fill_color = { 255, 215, 90, 45 }
+    })
+
+    -- RMB drag-to-reform soldier ghost dots &amp; march arrow
+    for _, slot in ipairs(preview_slots) do
+        engine.tactical.dot(slot.x, slot.z, 0.34, { color = "lime", border_color = "white" })
+    end
+    engine.tactical.arrow(unit.x, unit.z, dst_x, dst_z, { width = 0.30, color = "skyblue", dashed = true })
+end</code></pre></div>
+
+            <footer class="page-footer">
+                <span>&larr; <a href="ui.html">engine.ui</a></span>
+                <span>Next: <a href="../tutorials/01_first_scene.html">Tutorial 1: First 3D Scene &rarr;</a></span>
+            </footer>
+        </article>
+    </main>
+
+    <aside class="toc" id="toc"></aside>
+</div>
+
+<script src="../assets/search_index.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

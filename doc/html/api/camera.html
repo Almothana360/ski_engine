@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>engine.camera — Ski Engine Docs</title>
+    <title>engine.camera &mdash; Ski Engine Docs</title>
     <link rel="stylesheet" href="../assets/style.css" />
 </head>
 <body data-root=".." data-page="api_camera">
@@ -16,23 +16,68 @@
         <article class="content">
             <h1><code>engine.camera</code></h1>
             <p class="lead">
-                Multi-mode 3D camera controller featuring damped top-down entity tracking with aim look-ahead,
-                orbital title backdrops, debug free-cam, screen shake, and screen/world projections.
+                Multi-mode 3D camera controller featuring damped top-down entity tracking, a Total War-style
+                <code>rts</code> battlefield camera with altitude-coupled pitch, orbital showcases, debug free-cam,
+                screen shake, and screen/world projections.
             </p>
 
             <h2 id="modes">Camera Modes &amp; Following</h2>
 
             <div class="fn-card" id="set-mode">
                 <div class="fn-sig">engine.camera.set_mode(mode) / get_mode() / reset()</div>
-                <div class="fn-meta"><span class="pill">"topdown" | "orbital" | "free" | "fixed"</span></div>
-                <p>Switches the active controller behavior. Aliases <code>"top_down"</code> and <code>"orbit"</code> are also accepted.</p>
+                <div class="fn-meta"><span class="pill">"topdown" | "rts" | "orbital" | "free" | "fixed"</span></div>
+                <p>Switches the active controller behavior. Aliases <code>"top_down"</code> and <code>"orbit"</code> are also accepted. In <code>"rts"</code> mode, the camera ticks on unscaled wall time so players can pan and zoom smoothly while tactical battle time is paused (<code>engine.time.set_scale(0)</code>).</p>
             </div>
 
             <div class="fn-card" id="follow">
                 <div class="fn-sig">follow_entity(entity_id [, snap]) / clear_follow() / snap()</div>
                 <div class="fn-meta"><span class="pill">snap default: false</span></div>
-                <p>Tracks an active entity smoothly in <code>topdown</code> or <code>orbital</code> mode. Pass <code>snap = true</code> on scene entry to jump immediately without initial camera fly-in.</p>
+                <p>Tracks an active entity's interpolated render position in <code>topdown</code> or <code>orbital</code> mode. Pass <code>snap = true</code> on scene entry to jump immediately without initial fly-in.</p>
             </div>
+
+            <h2 id="rts-mode">RTS Battlefield Camera (<code>"rts"</code>)</h2>
+
+            <div class="fn-card" id="rts-params">
+                <div class="fn-sig">engine.camera.set_rts(params) / get_rts()</div>
+                <div class="fn-meta"><span class="pill ret">SkiRtsCamState</span><span class="pill">pause-safe</span></div>
+                <p>Configures the coupled altitude-to-pitch RTS camera (<code>SkiRtsCamParams</code>). Zooming out smoothly pitches steeper from <code>pitch_low_deg</code> to <code>pitch_high_deg</code>; normal panning suppresses 2D speed-lines VFX so speed lines only appear on Shift fast-pan or far jumps.</p>
+                <table>
+                    <thead><tr><th>Field</th><th>Default</th><th>Description</th></tr></thead>
+                    <tbody>
+                    <tr><td><code>altitude</code></td><td><code>28.0</code></td><td>Target height above terrain focus</td></tr>
+                    <tr><td><code>min_altitude</code> / <code>max_altitude</code></td><td><code>6.0</code> / <code>72.0</code></td><td>Eye-level clash to high tactical overview bounds</td></tr>
+                    <tr><td><code>pitch_low_deg</code> / <code>pitch_high_deg</code></td><td><code>22.0</code> / <code>68.0</code></td><td>Coupled pitch curve endpoints (degrees)</td></tr>
+                    <tr><td><code>pitch_offset_deg</code></td><td><code>0.0</code></td><td>Manual MMB pitch tilt offset (clamped <code>[-18, +18]</code>)</td></tr>
+                    <tr><td><code>yaw_deg</code></td><td><code>0.0</code></td><td>Horizontal yaw (<code>0</code> = camera at <code>+Z</code> looking <code>-Z</code>)</td></tr>
+                    <tr><td><code>pan_speed_min</code> / <code>pan_speed_max</code></td><td><code>14.0</code> / <code>68.0</code></td><td>Altitude-scaled pan speed (units/sec)</td></tr>
+                    <tr><td><code>fast_pan_mult</code></td><td><code>2.0</code></td><td>Shift-key fast-pan multiplier</td></tr>
+                    <tr><td><code>zoom_speed</code></td><td><code>0.14</code></td><td>Proportional wheel zoom factor per notch</td></tr>
+                    <tr><td><code>rotate_speed_deg</code></td><td><code>75.0</code></td><td>Q/E keyboard yaw rotation speed (deg/sec)</td></tr>
+                    <tr><td><code>mmb_yaw_sens</code> / <code>mmb_pitch_sens</code></td><td><code>0.28</code> / <code>0.20</code></td><td>Middle Mouse Button orbit/tilt sensitivity</td></tr>
+                    <tr><td><code>edge_scroll_margin</code></td><td><code>14.0</code></td><td>Screen-edge pan border in pixels (<code>&le; 0</code> disables)</td></tr>
+                    <tr><td><code>damping</code> / <code>target_y_offset</code></td><td><code>10.0</code> / <code>1.0</code></td><td>Smoothing rate and height lift above terrain</td></tr>
+                    <tr><td><code>min_x</code>, <code>max_x</code>, <code>min_z</code>, <code>max_z</code></td><td><code>&plusmn;120.0</code></td><td>Map focus clamp bounds</td></tr>
+                    <tr><td><code>clamp_to_bounds</code> / <code>clamp_to_terrain</code></td><td><code>true</code> / <code>true</code></td><td>Enforce configured bounds and/or loaded terrain extents</td></tr>
+                    <tr><td><code>allow_wasd</code>, <code>allow_qe_rotate</code>, <code>allow_edge_scroll</code>, <code>allow_mmb_orbit</code>, <code>allow_wheel_zoom</code></td><td><code>true</code></td><td>Granular input toggles for menus or deployment lock</td></tr>
+                    </tbody>
+                </table>
+                <p><code>get_rts()</code> returns <code>{ altitude, pitch_deg, yaw_deg, pitch_offset_deg, min_altitude, max_altitude, zoom_t }</code> (where <code>zoom_t</code> is normalized <code>0..1</code>).</p>
+                <div class="code-block"><pre><code class="language-lua">engine.camera.set_mode("rts")
+engine.camera.set_rts({
+    altitude = 32.0, min_altitude = 7.0, max_altitude = 75.0,
+    min_x = -80, max_x = 80, min_z = -80, max_z = 80,
+    edge_scroll_margin = 16.0
+})
+engine.camera.jump_to(0, -18, true)</code></pre></div>
+            </div>
+
+            <div class="fn-card" id="jump-to">
+                <div class="fn-sig">engine.camera.jump_to(x, z [, snap])</div>
+                <div class="fn-meta"><span class="pill">snap default: false</span></div>
+                <p>Moves the RTS focus point to <code>(x, z)</code> clamped to map/terrain bounds (ideal for minimap clicks or double-clicking a unit card). Pass <code>snap = true</code> for an instant cut.</p>
+            </div>
+
+            <h2 id="topdown-orbital">Top-Down &amp; Orbital Parameters</h2>
 
             <div class="fn-card" id="topdown-params">
                 <div class="fn-sig">engine.camera.set_topdown(params)</div>
@@ -52,22 +97,11 @@
                     <tr><td><code>allow_wheel_zoom</code></td><td><code>true</code></td><td>Enable mouse-wheel zooming</td></tr>
                     </tbody>
                 </table>
-                <div class="code-block"><pre><code class="language-lua">engine.camera.set_mode("topdown")
-engine.camera.set_topdown({
-    distance = 22.0,
-    pitch_deg = 52.0,
-    follow_damping = 8.5,
-    look_ahead_dist = 2.2
-})
-engine.camera.follow_entity(self.player, true)</code></pre></div>
             </div>
 
             <div class="fn-card" id="orbital-params">
                 <div class="fn-sig">engine.camera.set_orbital(params)</div>
                 <p>Configures orbital mode with <code>{ yaw_deg, pitch_deg, distance, auto_speed }</code> (<code>auto_speed</code> in degrees/sec is ideal for live title screens).</p>
-                <div class="code-block"><pre><code class="language-lua">engine.camera.set_mode("orbital")
-engine.camera.set_target(0, 1.5, 0)
-engine.camera.set_orbital({ distance = 18.0, pitch_deg = 28.0, yaw_deg = 0.0, auto_speed = 14.0 })</code></pre></div>
             </div>
 
             <h2 id="direct">Direct Transform, FOV &amp; Shake</h2>
@@ -89,17 +123,13 @@ engine.camera.set_orbital({ distance = 18.0, pitch_deg = 28.0, yaw_deg = 0.0, au
             <div class="fn-card" id="planar-basis">
                 <div class="fn-sig">engine.camera.planar_basis()</div>
                 <div class="fn-meta"><span class="pill ret">rx, rz, fx, fz</span></div>
-                <p>Returns normalized horizontal XZ screen-right and screen-forward vectors matching the current camera yaw. Always use this with <code>engine.input.move()</code> so movement stays screen-aligned at any yaw angle.</p>
-                <div class="code-block"><pre><code class="language-lua">local mx, my = engine.input.move()
-local rx, rz, fx, fz = engine.camera.planar_basis()
-local vx = rx * mx - fx * my
-local vz = rz * mx - fz * my</code></pre></div>
+                <p>Returns normalized horizontal XZ screen-right and screen-forward vectors matching the current camera yaw (works in both <code>topdown</code> and <code>rts</code> modes).</p>
             </div>
 
             <div class="fn-card" id="world-screen">
                 <div class="fn-sig">world_to_screen(x, y, z) / screen_to_ray(sx, sy)</div>
                 <div class="fn-meta"><span class="pill ret">visible, sx, sy</span><span class="pill ret">ox, oy, oz, dx, dy, dz</span></div>
-                <p>Projects a 3D world point into screen coordinates (useful for floating HP bars or damage numbers; returns <code>visible = false</code> if behind the camera), or builds a 3D world ray from screen coordinates.</p>
+                <p>Projects a 3D world point into screen coordinates (returns <code>visible = false</code> if behind the camera), or builds a 3D world ray from screen coordinates.</p>
             </div>
 
             <footer class="page-footer">
