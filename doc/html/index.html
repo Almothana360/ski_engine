@@ -27,11 +27,11 @@
                 </a>
                 <a class="card" href="tutorials/01_first_scene.html">
                     <h3>Step-by-Step Tutorials</h3>
-                    <p>Build a complete 3D arena game from scratch—terrain, Jolt CCD, combat events, overlays, and audio.</p>
+                    <p>Build 3D arena and RTS gamesâ€”terrain, Jolt CCD, RTS camera, tactical overlays, sprite UI, and audio.</p>
                 </a>
                 <a class="card" href="api/index.html">
                     <h3>Lua API Reference</h3>
-                    <p>Complete reference for all 13 <code>engine.*</code> modules with parameter specs and copyable examples.</p>
+                    <p>Complete reference for all 14 <code>engine.*</code> modules with parameter specs and copyable examples.</p>
                 </a>
                 <a class="card" href="guide/packaging.html">
                     <h3>Shipping &amp; Packaging</h3>
@@ -41,11 +41,11 @@
 
             <h2 id="highlights">Engine Highlights</h2>
             <ul>
-                <li><strong>3D Toon &amp; Ink Pipeline:</strong> Texel-snapped directional shadows, 4-band hue-shifted toon ramps, comic hatch &amp; halftone styles, and smooth inverted-hull ink outlines.</li>
+                <li><strong>3D Toon, GPU Skinning &amp; Ink Pipeline:</strong> OpenGL 3.3 GPU bone skinning (up to 128 bones) with pose-sorted batching, outline distance culling &amp; fade, vertex <code>windSway</code>, macro-meadow &amp; slope-rock terrain, 12 cel point lights, hit-flash &amp; emissive FX, comic hatch &amp; halftone styles, and texel-snapped directional shadows.</li>
+                <li><strong>RTS Camera &amp; 3D Tactical Overlays:</strong> Coupled altitude-to-pitch <code>"rts"</code> camera with pause-safe panning and <code>engine.tactical.*</code> terrain-hugging rings, dots, lines, arrows, firing arcs, and polylines.</li>
+                <li><strong>Sprite UI Skin, Unit Cards &amp; Cursors:</strong> Global 9-slice sprite skin with vector fallback, 4-state buttons, drag-selection marquees, elevating RTS <code>unit_card</code> widgets, and custom sprite cursors.</li>
                 <li><strong>Jolt Physics 5.5:</strong> Multi-threaded 3D rigid bodies (boxes, spheres, capsules, static meshes, terrain heightfields), 8 collision layers, <code>LinearCast</code> CCD for fast projectiles/dashes, raycasts, sphere overlaps, and contact events.</li>
-                <li><strong>Live Hot-Reload:</strong> Edit any <code>.lua</code> file and save—Ski Engine resets the sandboxed Lua 5.4 VM cleanly in place and shows full stack tracebacks on screen if a script errors.</li>
-                <li><strong>Unified Input &amp; Virtual 720p UI:</strong> Seamless keyboard/mouse and gamepad switching with built-in focus navigation for pause menus and upgrade cards.</li>
-                <li><strong>3D Spatial SFX &amp; Streaming Music:</strong> Polyphonic 8-voice sound effects with distance attenuation/panning plus a dual-deck crossfading music streamer.</li>
+                <li><strong>Live Hot-Reload &amp; 3D Spatial Audio:</strong> Edit any <code>.lua</code> file to reset the Lua 5.4 VM in place with full traceback overlays, paired with 8-voice 2D/3D spatial SFX, loops, and dual-deck crossfading music.</li>
                 <li><strong>Headless CI Verification:</strong> Run any game with <code>--headless</code> without a GPU or audio device to validate gameplay logic automatically before shipping.</li>
             </ul>
 
@@ -90,13 +90,14 @@ engine.scene.load("play")</code></pre></div>
                 <tr><td><a href="api/storage.html"><code>engine.storage</code></a></td><td>Sandboxed text and JSON save files inside <code>saves/</code></td></tr>
                 <tr><td><a href="api/time.html"><code>engine.time</code></a></td><td>Scaled/unscaled delta time, elapsed clocks, frame count, time scaling</td></tr>
                 <tr><td><a href="api/assets.html"><code>engine.assets</code></a></td><td>Cached <code>.glb</code> models, procedural primitives, textures, UTF-8 fonts</td></tr>
-                <tr><td><a href="api/entity.html"><code>engine.entity</code></a></td><td>Spawn/destroy entities, transforms, tints, animations, tags</td></tr>
+                <tr><td><a href="api/entity.html"><code>engine.entity</code></a></td><td>Spawn/destroy entities, GPU skinning, hit-flash, wind sway, tags</td></tr>
                 <tr><td><a href="api/terrain.html"><code>engine.terrain</code></a></td><td>Flat planes, heightmaps, procedural hills, height/normal/raycast queries</td></tr>
-                <tr><td><a href="api/camera.html"><code>engine.camera</code></a></td><td>Top-down follow, orbital, free, fixed modes, planar basis, screen shake</td></tr>
+                <tr><td><a href="api/camera.html"><code>engine.camera</code></a></td><td>Top-down, RTS altitude-pitch, orbital, free, fixed modes, planar basis</td></tr>
                 <tr><td><a href="api/physics.html"><code>engine.physics</code></a></td><td>Jolt rigid bodies, CCD, collision layers, events, raycast, sphere overlap</td></tr>
-                <tr><td><a href="api/env.html"><code>engine.env</code></a></td><td>Time-of-day presets, sun orbit, fog, cel styles, outlines, toon ramps</td></tr>
+                <tr><td><a href="api/env.html"><code>engine.env</code></a></td><td>Presets, sun orbit, 12 cel point lights, cel styles, outlines, toon ramps</td></tr>
                 <tr><td><a href="api/particles.html"><code>engine.particles</code></a></td><td>Explosions, smoke, muzzle flashes, wind/leaves, speed lines, SFX bank</td></tr>
-                <tr><td><a href="api/ui.html"><code>engine.ui</code></a></td><td>720p virtual layout, anchors, panels, 9-slice, bars, buttons, upgrade cards</td></tr>
+                <tr><td><a href="api/ui.html"><code>engine.ui</code></a></td><td>720p virtual UI, 9-slice skins, unit cards, marquees, custom cursors</td></tr>
+                <tr><td><a href="api/tactical.html"><code>engine.tactical</code></a></td><td>Terrain-hugging 3D rings, dots, lines, arrows, firing arcs, polylines</td></tr>
                 </tbody>
             </table>
 

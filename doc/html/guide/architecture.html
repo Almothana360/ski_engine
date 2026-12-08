@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Scenes &amp; Frame Loop — Ski Engine Docs</title>
+    <title>Scenes &amp; Frame Loop &mdash; Ski Engine Docs</title>
     <link rel="stylesheet" href="../assets/style.css" />
 </head>
 <body data-root=".." data-page="architecture">
@@ -16,8 +16,8 @@
         <article class="content">
             <h1>Scenes, Overlays &amp; Frame Loop</h1>
             <p class="lead">
-                Understanding Ski Engine's lifecycle hooks, fixed-vs-variable timesteps, pause overlays,
-                and coordinate conventions prevents the most common gameplay bugs.
+                Understanding Ski Engine's lifecycle hooks, fixed-vs-variable timesteps, 144 Hz interpolation,
+                pause overlays, and coordinate conventions prevents the most common gameplay bugs.
             </p>
 
             <h2 id="scene-hooks">Scene Lifecycle Hooks</h2>
@@ -51,30 +51,31 @@ return Scene</code></pre></div>
 
             <h2 id="frame-order">Exact Per-Frame Execution Order</h2>
             <ol>
-                <li><strong>Time &amp; Input:</strong> Raw <code>dt</code> is clamped to <code>0.1s</code>, scaled by <code>engine.time.set_scale()</code>, and input is polled with unscaled time.</li>
+                <li><strong>Time &amp; Input:</strong> Raw <code>dt</code> is clamped to <code>0.1s</code>, scaled by <code>engine.time.set_scale()</code> to produce <code>gameDt</code>, and input is polled with unscaled time.</li>
                 <li><strong>Pending Scene Ops:</strong> Queued calls to <code>engine.scene.load</code>, <code>reload</code>, <code>push_overlay</code>, <code>pop_overlay</code>, and <code>clear_overlays</code> execute cleanly here.</li>
                 <li><strong>Fixed Simulation Loop (when world is not paused):</strong>
                     <ul>
+                        <li>Snapshots previous entity transforms for 144 Hz interpolation.</li>
                         <li><code>Scene:on_fixed_update(fixed_dt)</code> runs on the active base scene.</li>
                         <li><strong>Jolt Physics Step:</strong> pushes script transform edits into Jolt, steps rigid bodies, buffers contact/trigger events, and syncs simulated transforms back to entities.</li>
                     </ul>
                 </li>
                 <li><strong>Variable Update:</strong>
                     <ul>
-                        <li>If not paused: <code>on_update(game_dt)</code> runs on the base scene and overlays, followed by skeletal animations, environment/sun, camera follow, and particles.</li>
+                        <li>If not paused: <code>on_update(game_dt)</code> runs on the base scene and overlays, followed by skeletal animations, environment/point lights, camera update (using unscaled <code>dt</code> in <code>"rts"</code> mode so panning/zooming stays responsive even when battle time scale is <code>0</code>), and particles.</li>
                         <li>If paused: only active overlay scenes run <code>on_update(unscaled_dt, true)</code>; world physics, animations, and particles stay frozen.</li>
                     </ul>
                 </li>
                 <li><strong>End-of-Tick Cleanup:</strong> Physics contact events are cleared, and entities marked with <code>engine.entity.destroy()</code> are finalized (automatically detaching their Jolt bodies).</li>
-                <li><strong>Rendering &amp; Audio:</strong> Shadow depth pass &rarr; world picking ray &rarr; 3D audio listener/music stream update &rarr; sky dome, terrain, toon entities, ink outlines, particles &rarr; 2D speed lines &rarr; <code>on_draw_ui</code> (base scene first, then overlays bottom-to-top).</li>
+                <li><strong>Rendering &amp; Audio:</strong> Shadow depth pass &rarr; world picking ray &rarr; 3D audio listener/music stream update &rarr; camera view position passed to entity outline culler &rarr; sky dome, terrain, 3D <code>engine.tactical</code> overlays, pose-batched GPU-skinned toon entities, distance-faded ink outlines, particles &rarr; 2D speed lines &rarr; <code>on_draw_ui</code> (base scene first, then overlays bottom-to-top) &rarr; custom sprite cursor.</li>
             </ol>
 
             <div class="callout warn">
                 <div class="callout-title">Where to Read Physics Events</div>
-                Always call <code>engine.physics.get_events()</code> inside <code>on_update(dt)</code>—never inside <code>on_fixed_update()</code> (which runs before the Jolt step) and never inside <code>on_draw_ui()</code> (which runs after events are cleared).
+                Always call <code>engine.physics.get_events()</code> inside <code>on_update(dt)</code>&mdash;never inside <code>on_fixed_update()</code> (which runs before the Jolt step) and never inside <code>on_draw_ui()</code> (which runs after events are cleared).
             </div>
 
-            <h2 id="scoped-cleanup">Automatic Scene Cleanup</h2>
+            <h2 id="scoped-cleanup">Automatic Scene &amp; Hot-Reload Cleanup</h2>
             <p>When switching base scenes with <code>engine.scene.load("next")</code> or <code>engine.scene.reload()</code>, Ski Engine automatically wipes scene-scoped resources:</p>
             <ul>
                 <li>All non-persistent entities (<code>persistent = false</code>) are destroyed.</li>
@@ -82,19 +83,19 @@ return Scene</code></pre></div>
                 <li>All physics bodies and terrain are cleared.</li>
                 <li>Active particles are cleared.</li>
             </ul>
-            <p>Pushing or popping an <strong>overlay</strong> (such as a Pause menu or Level-Up card screen) leaves the world intact.</p>
+            <p>Pushing or popping an <strong>overlay</strong> (such as a Pause, Options, or Level-Up screen) leaves the world intact. Full <code>F6</code> Lua hot-reloads additionally clear tactical overlays, dynamic point lights, outline distance culling, sprite UI skins, and custom cursors.</p>
 
             <h2 id="conventions">Coordinate, Input &amp; Visual Conventions</h2>
             <ul>
-                <li><strong>Right-Handed 3D:</strong> <code>+Y</code> is up.</li>
+                <li><strong>Right-Handed 3D:</strong> <code>+Y</code> is up; horizontal yaw uses <code>0 = +Z</code> and <code>90 = +X</code>.</li>
                 <li><strong>Screen-Space Move Stick:</strong> <code>engine.input.move()</code> returns <code>mx, my</code> in <code>[-1..1]</code> where <strong>Up is <code>-1</code></strong> and <strong>Down is <code>+1</code></strong>. Project onto the camera's ground plane with:
                     <div class="code-block"><pre><code class="language-lua">local mx, my = engine.input.move()
 local rx, rz, fx, fz = engine.camera.planar_basis()
 local vx = rx * mx - fx * my
 local vz = rz * mx - fz * my</code></pre></div>
                 </li>
-                <li><strong>Primitive Pivots:</strong> <code>cube</code> and <code>sphere</code> primitives are center-pivoted, while <code>cylinder</code> and <code>cone</code> have their pivot at the base (<code>y = 0</code>). When attaching a Jolt capsule to a cylinder mesh, pass <code>offset = { 0, height * 0.5, 0 }</code>.</li>
-                <li><strong>Outline Width Scaling:</strong> Outlines scale with camera distance (<code>clamp(dist, 2, 40)</code>). At typical top-down distances (<code>18..24</code>), use <code>0.002</code> to <code>0.004</code>.</li>
+                <li><strong>Primitive Pivots:</strong> <code>cube</code> and <code>sphere</code> primitives are center-pivoted, while <code>cylinder</code> and <code>cone</code> have their pivot at the base (<code>y = 0</code>). When attaching a Jolt capsule to a base-pivoted mesh, pass <code>offset = { 0, height * 0.5, 0 }</code>.</li>
+                <li><strong>Outline Scaling &amp; Distance Fade:</strong> Outlines scale with camera distance and fade smoothly between <code>26</code> and <code>64</code> world units. At typical top-down/RTS distances, use <code>0.002</code> to <code>0.004</code>, and set <code>engine.entity.set_outline_max_dist()</code> for large armies.</li>
             </ul>
 
             <h2 id="headless-ci">Headless CI Mode</h2>

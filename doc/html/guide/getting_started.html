@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Getting Started — Ski Engine Docs</title>
+    <title>Getting Started &mdash; Ski Engine Docs</title>
     <link rel="stylesheet" href="../assets/style.css" />
 </head>
 <body data-root=".." data-page="getting_started">
@@ -17,32 +17,32 @@
             <h1>Getting Started</h1>
             <p class="lead">
                 How to structure a Ski Engine game folder, launch it from the command line, configure
-                <code>conf.lua</code>, and enable full Lua 5.4 autocomplete in your editor.
+                <code>conf.lua</code>, author GPU-skinned <code>.glb</code> models, and enable full Lua 5.4 autocomplete.
             </p>
 
             <h2 id="project-layout">Game Folder Structure</h2>
             <p>A Ski Engine game is a plain folder containing a <code>main.lua</code> entry script and an optional <code>conf.lua</code>:</p>
             <div class="code-block"><pre><code>my_game/
-├── conf.lua          # Optional pre-window display &amp; simulation config
-├── main.lua          # Boot script: registers scenes and loads the first scene
-├── shared/           # Shared Lua modules loaded via require("shared.state")
-├── scenes/           # Scene modules (title.lua, play.lua, pause.lua, ...)
-├── assets/           # Models (.glb/.obj), textures (.png), fonts (.ttf), audio (.ogg/.wav)
-├── shaders/          # Optional per-game GLSL overrides (toon.fs, outline.vs, ...)
-└── saves/            # Auto-created sandboxed directory for engine.storage.*</code></pre></div>
+|-- conf.lua          # Optional pre-window display &amp; simulation config
+|-- main.lua          # Boot script: registers scenes and loads the first scene
+|-- shared/           # Shared Lua modules loaded via require("shared.state")
+|-- scenes/           # Scene modules (title.lua, play.lua, pause.lua, ...)
+|-- assets/           # Models (.glb/.obj), textures (.png), fonts (.ttf), audio (.ogg/.wav)
+|-- shaders/          # Optional per-game GLSL overrides (toon.fs, outline.vs, ...)
+`-- saves/            # Auto-created sandboxed directory for engine.storage.*</code></pre></div>
 
             <h2 id="cli">Running Games &amp; CLI Flags</h2>
             <p>Pass a game folder path (or a specific <code>.lua</code> file) to <code>ski.exe</code>:</p>
             <div class="code-block"><pre><code class="language-powershell"># Launch a game in windowed dev mode
-.\cmake-build-debug\ski.exe games\ski_survivors
+.\cmake-build-debug\ski.exe games\ski_survivors_v2
 
 # Override window size and frame rate cap
-.\cmake-build-debug\ski.exe --width 1920 --height 1080 --fps 144 games\ski_survivors
+.\cmake-build-debug\ski.exe --width 1920 --height 1080 --fps 144 games\ski_survivors_v2
 
 # Headless CI verification of a game (no window, GPU, or audio required)
-.\cmake-build-debug\ski.exe --headless games\ski_survivors
+.\cmake-build-debug\ski.exe --headless games\ski_survivors_v2
 
-# Run built-in engine self-tests (no game folder argument)
+# Run built-in engine self-tests Steps 7-30 (no game folder argument)
 .\cmake-build-debug\ski.exe --headless</code></pre></div>
 
             <table>
@@ -107,6 +107,13 @@
                 <tr><td><code>headless</code></td><td>boolean</td><td><code>false</code></td><td>Force headless execution</td></tr>
                 </tbody>
             </table>
+
+            <h2 id="glb-skinning">Authoring <code>.glb</code> Models for GPU Skinning</h2>
+            <p>Ski Engine accelerates skeletal animation on OpenGL 3.3 using GPU bone matrices (<code>MAX_BONE_NUM = 128</code>) and pose-sorted draw batching:</p>
+            <ul>
+                <li>Export binary <code>.glb</code> without Draco compression, keeping bone counts at or below <strong>128</strong> and at most 4 bone weights per vertex.</li>
+                <li>For multi-unit RTS armies, merge character meshes into a single mesh per <code>.glb</code> where possible and pair <code>play_anim(..., start_frame)</code> with <code>set_outline_max_dist()</code> for high unit counts.</li>
+            </ul>
 
             <h2 id="hotkeys">Built-In Developer Hotkeys</h2>
             <table>

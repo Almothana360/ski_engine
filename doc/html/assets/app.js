@@ -18,11 +18,12 @@
         {
             title: "Tutorials",
             items: [
-                { id: "tut_01", label: "1. First 3D Scene",        href: "tutorials/01_first_scene.html" },
-                { id: "tut_02", label: "2. Movement & Jolt Hills", href: "tutorials/02_movement_and_physics.html" },
-                { id: "tut_03", label: "3. Combat & CCD Events",   href: "tutorials/03_combat_and_events.html" },
-                { id: "tut_04", label: "4. UI Overlays & Saves",   href: "tutorials/04_ui_overlays_and_saves.html" },
-                { id: "tut_05", label: "5. Visuals, VFX & Audio",  href: "tutorials/05_visuals_and_audio.html" }
+                { id: "tut_01", label: "1. First 3D Scene",          href: "tutorials/01_first_scene.html" },
+                { id: "tut_02", label: "2. Movement & Jolt Hills",   href: "tutorials/02_movement_and_physics.html" },
+                { id: "tut_03", label: "3. Combat & CCD Events",     href: "tutorials/03_combat_and_events.html" },
+                { id: "tut_04", label: "4. UI Overlays & Saves",     href: "tutorials/04_ui_overlays_and_saves.html" },
+                { id: "tut_05", label: "5. Visuals, VFX & Audio",    href: "tutorials/05_visuals_and_audio.html" },
+                { id: "tut_06", label: "6. RTS Camera & Tactical UI", href: "tutorials/06_rts_camera_and_tactical_ui.html" }
             ]
         },
         {
@@ -41,7 +42,8 @@
                 { id: "api_physics",   label: "engine.physics",         href: "api/physics.html" },
                 { id: "api_env",       label: "engine.env",             href: "api/env.html" },
                 { id: "api_particles", label: "engine.particles",       href: "api/particles.html" },
-                { id: "api_ui",        label: "engine.ui",              href: "api/ui.html" }
+                { id: "api_ui",        label: "engine.ui",              href: "api/ui.html" },
+                { id: "api_tactical",  label: "engine.tactical",        href: "api/tactical.html" }
             ]
         }
     ];
